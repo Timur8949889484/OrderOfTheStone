@@ -4,6 +4,7 @@ import { supabase } from "../../../utils/supabase";
 interface AuthScreenProps {
   isResettingPassword: boolean;
   onResetComplete: () => void;
+  onBack: () => void; // <--- НОВЫЙ ПРОП
 }
 
 const EyeIcon = () => (
@@ -41,6 +42,7 @@ const EyeOffIcon = () => (
 export function AuthScreen({
   isResettingPassword,
   onResetComplete,
+  onBack, // <--- ДОСТАЕМ ИЗ ПРОПСОВ
 }: AuthScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -480,6 +482,19 @@ export function AuthScreen({
           }}
         >
           Забыли пароль?
+        </p>
+        {/* === КНОПКА ВОЗВРАТА === */}
+        <p
+          className="auth-switch"
+          onClick={onBack}
+          style={{
+            marginTop: "10px",
+            color: "#888",
+            borderTop: "1px solid #444",
+            paddingTop: "10px",
+          }}
+        >
+          ← Назад в главное меню
         </p>
       </div>
     </form>

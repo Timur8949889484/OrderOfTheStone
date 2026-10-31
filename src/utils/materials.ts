@@ -28,7 +28,9 @@ atlasTexture.colorSpace = THREE.SRGBColorSpace;
 // ===============================================
 // В файле src/utils/materials.ts
 
-function applyCustomColors(shader: any) {
+function applyCustomColors(
+  shader: Parameters<NonNullable<THREE.Material["onBeforeCompile"]>>[0],
+) {
   // 1. ИСПРАВЛЕНИЕ ЗАТЕМНЕНИЯ ЛИСТВЫ (Убираем "волну" света)
   shader.fragmentShader = shader.fragmentShader.replace(
     "#include <map_fragment>",

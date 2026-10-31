@@ -70,7 +70,9 @@ export const useWorldSave = (currentWorld: World | null) => {
 
   const saveWorldData = async () => {
     const worldId = currentWorldIdRef.current;
-    if (!worldId) return;
+
+    // ИСПРАВЛЕНИЕ: Если ID мира нет или это гостевой мир - прерываем сохранение
+    if (!worldId || worldId === "guest") return;
 
     // Читаем напрямую из хранилища без React-state
     const blocksArray = blockStore.getBlocksArray();
