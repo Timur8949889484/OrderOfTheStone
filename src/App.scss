@@ -10,19 +10,41 @@ body {
   position: relative;
 }
 
+// Найдите класс .crosshair и замените его на этот:
 .crosshair {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 10px;
-  height: 10px;
-  background-color: rgba(255, 255, 255, 0.9);
-  border: 2px solid rgba(0, 0, 0, 0.4);
-  border-radius: 50%;
+  width: 20px;
+  height: 20px;
   transform: translate(-50%, -50%);
   z-index: 100;
   pointer-events: none;
+
+  /* Классический крестик Майнкрафта */
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    background-color: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 0 1px 1px rgba(0, 0, 0, 0.6); /* Легкая черная обводка прицела */
+  }
+
+  &::before {
+    top: 9px;
+    left: 0;
+    width: 20px;
+    height: 2px;
+  }
+  &::after {
+    top: 0;
+    left: 9px;
+    width: 2px;
+    height: 20px;
+  }
 }
+
+// ВНИМАНИЕ: Обязательно УДАЛИТЕ блок .place-btn-mobile из этого файла!
 
 // App.scss (полностью замени блок .pause-overlay)
 
@@ -201,7 +223,7 @@ body {
 }
 
 /* Если телефон держат вертикально — показываем заглушку, а саму игру прячем */
-@media (max-width: 768px) and (orientation: portrait) {
+@media (max-width: 768px) and (orientation: portrait) and (pointer: coarse) {
   .portrait-lock {
     display: flex;
   }

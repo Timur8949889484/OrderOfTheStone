@@ -19,32 +19,30 @@ const BLOCK_SIZE = 1.5;
 const H = BLOCK_SIZE / 2;
 const LIGHT_PAD = 12;
 
-// ИСПРАВЛЕНИЕ: Осветлили общую тень мира, чтобы низ листвы не был черным
-const COLOR_SHADOW = { r: 0.55, g: 0.55, b: 0.55 };
+const COLOR_SHADOW = { r: 0.72, g: 0.72, b: 0.72 };
 const COLOR_SUN = { r: 1.0, g: 1.0, b: 1.0 };
 
-// Классические тени Майнкрафта
 const FACES = [
   {
     dir: [1, 0, 0],
-    shade: 0.8,
+    shade: 0.85,
     corners: [
       [H, -H, H],
       [H, -H, -H],
       [H, H, -H],
       [H, H, H],
     ],
-  }, // Восток
+  },
   {
     dir: [-1, 0, 0],
-    shade: 0.8,
+    shade: 0.85,
     corners: [
       [-H, -H, -H],
       [-H, -H, H],
       [-H, H, H],
       [-H, H, -H],
     ],
-  }, // Запад
+  },
   {
     dir: [0, 1, 0],
     shade: 1.0,
@@ -54,37 +52,37 @@ const FACES = [
       [H, H, -H],
       [-H, H, -H],
     ],
-  }, // Верх
+  },
   {
     dir: [0, -1, 0],
-    shade: 0.5,
+    shade: 0.65,
     corners: [
       [-H, -H, -H],
       [H, -H, -H],
       [H, -H, H],
       [-H, -H, H],
     ],
-  }, // Низ
+  },
   {
     dir: [0, 0, 1],
-    shade: 0.6,
+    shade: 0.75,
     corners: [
       [-H, -H, H],
       [H, -H, H],
       [H, H, H],
       [-H, H, H],
     ],
-  }, // Юг
+  },
   {
     dir: [0, 0, -1],
-    shade: 0.6,
+    shade: 0.75,
     corners: [
       [H, -H, -H],
       [-H, -H, -H],
       [-H, H, -H],
       [H, H, -H],
     ],
-  }, // Север
+  },
 ];
 
 const UVS = [
@@ -95,20 +93,15 @@ const UVS = [
 ];
 
 let cached3DSize = 0;
-let brokenBlocksMap: Uint8Array,
-  lightMap: Uint8Array,
-  queue: Int32Array,
-  blockTypeMap: Uint8Array;
+let lightMap: Uint8Array, queue: Int32Array, blockTypeMap: Uint8Array;
 
 function ensureBuffers(_w: number, _d: number, total3DCells: number) {
   if (cached3DSize < total3DCells) {
     cached3DSize = total3DCells;
-    brokenBlocksMap = new Uint8Array(total3DCells);
     lightMap = new Uint8Array(total3DCells);
     queue = new Int32Array(total3DCells * 4);
     blockTypeMap = new Uint8Array(total3DCells);
   } else {
-    brokenBlocksMap.fill(0);
     lightMap.fill(0);
     queue.fill(0);
     blockTypeMap.fill(0);
@@ -131,30 +124,7 @@ self.onmessage = (event: MessageEvent) => {
 
   ensureBuffers(W, D, total3DCells);
 
-  if (modifiedBlocksBuffer && modifiedBlocksBuffer.length > 0) {
-    const minX = chunkX * chunkSize - LIGHT_PAD,
-      maxX = (chunkX + 1) * chunkSize + LIGHT_PAD - 1;
-    const minZ = chunkZ * chunkSize - LIGHT_PAD,
-      maxZ = (chunkZ + 1) * chunkSize + LIGHT_PAD - 1;
-    for (let i = 0; i < modifiedBlocksBuffer.length; i += 3) {
-      const bx = modifiedBlocksBuffer[i],
-        by = modifiedBlocksBuffer[i + 1],
-        bz = modifiedBlocksBuffer[i + 2];
-      if (
-        bx >= minX &&
-        bx <= maxX &&
-        bz >= minZ &&
-        bz <= maxZ &&
-        by >= MIN_Y &&
-        by <= MAX_Y
-      ) {
-        brokenBlocksMap[
-          get3DIndex(bx - chunkX * chunkSize, by, bz - chunkZ * chunkSize)
-        ] = 1;
-      }
-    }
-  }
-
+  // 1. БАЗОВЫЙ ЛАНДШАФТ
   for (let x = -LIGHT_PAD; x < chunkSize + LIGHT_PAD; x++) {
     for (let z = -LIGHT_PAD; z < chunkSize + LIGHT_PAD; z++) {
       const wX = chunkX * chunkSize + x,
@@ -164,7 +134,6 @@ self.onmessage = (event: MessageEvent) => {
       for (let y = MIN_Y; y <= surfaceY; y++) {
         if (y > MAX_Y) break;
         const idx3d = get3DIndex(x, y, z);
-        if (brokenBlocksMap[idx3d] === 1) continue;
         if (y === surfaceY) blockTypeMap[idx3d] = BLOCK_GRASS;
         else if (y >= dirtBottomY) blockTypeMap[idx3d] = BLOCK_DIRT;
         else blockTypeMap[idx3d] = BLOCK_STONE;
@@ -172,6 +141,7 @@ self.onmessage = (event: MessageEvent) => {
     }
   }
 
+  // 2. ДЕРЕВЬЯ
   const setBlock = (wx: number, wy: number, wz: number, type: number) => {
     const lx = wx - chunkX * chunkSize,
       lz = wz - chunkZ * chunkSize;
@@ -184,10 +154,8 @@ self.onmessage = (event: MessageEvent) => {
       wy <= MAX_Y
     ) {
       const idx3d = get3DIndex(lx, wy, lz);
-      if (brokenBlocksMap[idx3d] !== 1) {
-        if (type === BLOCK_OAK_LOG || blockTypeMap[idx3d] === BLOCK_AIR)
-          blockTypeMap[idx3d] = type;
-      }
+      if (type === BLOCK_OAK_LOG || blockTypeMap[idx3d] === BLOCK_AIR)
+        blockTypeMap[idx3d] = type;
     }
   };
 
@@ -215,6 +183,33 @@ self.onmessage = (event: MessageEvent) => {
       buildYggdrasils(cx, cz, setBlock);
   }
 
+  // 3. НАКЛАДЫВАЕМ ДЕЙСТВИЯ ИГРОКА (СТРОИТЕЛЬСТВО/ПОЛОМКУ) ПОВЕРХ ВСЕГО!
+  if (modifiedBlocksBuffer && modifiedBlocksBuffer.length > 0) {
+    const minX = chunkX * chunkSize - LIGHT_PAD,
+      maxX = (chunkX + 1) * chunkSize + LIGHT_PAD - 1;
+    const minZ = chunkZ * chunkSize - LIGHT_PAD,
+      maxZ = (chunkZ + 1) * chunkSize + LIGHT_PAD - 1;
+    for (let i = 0; i < modifiedBlocksBuffer.length; i += 4) {
+      const bx = modifiedBlocksBuffer[i],
+        by = modifiedBlocksBuffer[i + 1],
+        bz = modifiedBlocksBuffer[i + 2],
+        btype = modifiedBlocksBuffer[i + 3];
+      if (
+        bx >= minX &&
+        bx <= maxX &&
+        bz >= minZ &&
+        bz <= maxZ &&
+        by >= MIN_Y &&
+        by <= MAX_Y
+      ) {
+        blockTypeMap[
+          get3DIndex(bx - chunkX * chunkSize, by, bz - chunkZ * chunkSize)
+        ] = btype; // btype === 0 (воздух) или >0 (блок)
+      }
+    }
+  }
+
+  // 4. РАСЧЕТ ВЫСОТ И СВЕТА
   const isSolidForLight = (lx: number, ly: number, lz: number) => {
     if (ly < MIN_Y) return true;
     if (ly > MAX_Y) return false;
@@ -309,10 +304,9 @@ self.onmessage = (event: MessageEvent) => {
     col: [] as number[],
     ind: [] as number[],
   };
-
-  // ИСПРАВЛЕНИЕ АРТЕФАКТОВ: Отступ в 0.2% от края текстуры в атласе
   const UV_PAD = 0.002;
 
+  // 5. ГЕНЕРАЦИЯ МЕШЕЙ
   for (let x = 0; x < chunkSize; x++) {
     for (let z = 0; z < chunkSize; z++) {
       for (let y = MIN_Y; y <= highestSolidY; y++) {
@@ -354,7 +348,7 @@ self.onmessage = (event: MessageEvent) => {
           getLight(x, y, z + 1),
           getLight(x, y, z - 1),
         );
-        const intensity = Math.pow(maxNeighborLight / 15.0, 1.6);
+        const intensity = Math.pow(maxNeighborLight / 15.0, 1.3);
 
         for (let f = 0; f < 6; f++) {
           const face = FACES[f];
@@ -367,9 +361,6 @@ self.onmessage = (event: MessageEvent) => {
             shouldDraw = true;
           } else if (ny >= MIN_Y) {
             const neighborType = blockTypeMap[get3DIndex(nx, ny, nz)];
-
-            // Если сосед - воздух или листва, мы всегда рисуем грань.
-            // Это сделает крону густой и объемной изнутри!
             if (
               neighborType === BLOCK_AIR ||
               neighborType === BLOCK_OAK_LEAVES
@@ -382,8 +373,6 @@ self.onmessage = (event: MessageEvent) => {
             const matIdx = f === 2 ? matTop : f === 3 ? matBottom : matSide;
             const vOffset = buffer.pos.length / 3;
 
-            // В файле src/components/Chunk/chunk.worker.ts
-
             let r =
               (COLOR_SHADOW.r + (COLOR_SUN.r - COLOR_SHADOW.r) * intensity) *
               face.shade;
@@ -394,16 +383,12 @@ self.onmessage = (event: MessageEvent) => {
               (COLOR_SHADOW.b + (COLOR_SUN.b - COLOR_SHADOW.b) * intensity) *
               face.shade;
 
-            // МАГИЯ ЗДЕСЬ: Делаем её сильно темнее (меняем 0.65 на 0.45 или 0.4)
             if (bType === BLOCK_OAK_LEAVES) {
               r *= 0.45;
-              g *= 0.45;
+              g *= 0.65;
               b *= 0.45;
             }
 
-            // Вычисляем координаты с отступом (UV_PAD), чтобы картинки не "протекали" друг на друга
-
-            // Вычисляем координаты с отступом (UV_PAD), чтобы картинки не "протекали" друг на друга
             const uvV_bottom = 1.0 - (matIdx + 1) / 8 + UV_PAD;
             const uvV_top = 1.0 - matIdx / 8 - UV_PAD;
 
@@ -415,7 +400,6 @@ self.onmessage = (event: MessageEvent) => {
               );
               buffer.norm.push(face.dir[0], face.dir[1], face.dir[2]);
               buffer.col.push(r, g, b);
-
               const uvX = UVS[i][0] === 0 ? UV_PAD : 1.0 - UV_PAD;
               const uvY = UVS[i][1] === 0 ? uvV_bottom : uvV_top;
               buffer.uv.push(uvX, uvY);
@@ -434,7 +418,20 @@ self.onmessage = (event: MessageEvent) => {
     }
   }
 
-  const payload: any = {
+  interface ChunkPayload {
+    chunkX: number;
+    chunkZ: number;
+    blockTypeMap: ArrayBuffer;
+    geometry: {
+      pos: ArrayBuffer;
+      norm: ArrayBuffer;
+      uv: ArrayBuffer;
+      col: ArrayBuffer;
+      ind: ArrayBuffer;
+    };
+  }
+
+  const payload: ChunkPayload = {
     chunkX,
     chunkZ,
     blockTypeMap: blockTypeMap.slice().buffer,
@@ -447,14 +444,12 @@ self.onmessage = (event: MessageEvent) => {
     },
   };
 
-  const transferables: ArrayBuffer[] = [
+  self.postMessage(payload, [
     payload.blockTypeMap,
     payload.geometry.pos,
     payload.geometry.norm,
     payload.geometry.uv,
     payload.geometry.col,
     payload.geometry.ind,
-  ];
-
-  self.postMessage(payload, transferables);
+  ]);
 };

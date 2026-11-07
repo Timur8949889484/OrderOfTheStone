@@ -4,6 +4,7 @@ import type {
   MutableRefObject,
   Dispatch,
   SetStateAction,
+  ComponentRef,
 } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { PointerLockControls } from "@react-three/drei";
@@ -16,10 +17,9 @@ import { ParticleManager } from "./ParticleManager";
 import {
   MAP_SIZE,
   CHUNK_SIZE,
-  FOG_START,
-  FOG_END,
   IS_MOBILE, // <-- ДОБАВИЛИ ИМПОРТ
 } from "../../utils/constants";
+import { ItemDropManager } from "../Items/ItemDropManager";
 
 export function GpuCompiler() {
   const { gl, scene, camera } = useThree();
@@ -53,7 +53,8 @@ interface GameSceneProps {
   currentChunkX: number;
   currentChunkZ: number;
   onBlockBreak: (x: number, y: number, z: number) => void;
-  controlsRef: RefObject<any>;
+  onBlockPlace: (x: number, y: number, z: number, blockType: number) => void;
+  controlsRef: RefObject<ComponentRef<typeof PointerLockControls> | null>; // <--- Заменили any на точный тип
   fpsTextRef: RefObject<HTMLDivElement | null>;
   setShowFPS: Dispatch<SetStateAction<boolean>>;
   handleUnlock: () => void;
@@ -73,6 +74,7 @@ export const GameScene = ({
   currentChunkX,
   currentChunkZ,
   onBlockBreak,
+  onBlockPlace,
   controlsRef,
   fpsTextRef,
   setShowFPS,
@@ -119,7 +121,6 @@ export const GameScene = ({
   return (
     <Canvas
       camera={{ fov: 60, near: 0.1, far: 1000 }}
-      // ИСПРАВЛЕНИЕ: На мобилках строго 1, на ПК можно до 1.5
       dpr={IS_MOBILE ? 1 : [1, 1.5]}
       gl={{
         powerPreference: "high-performance",
@@ -129,7 +130,6 @@ export const GameScene = ({
       }}
     >
       <color attach="background" args={["#87CEEB"]} />
-      <fog attach="fog" args={["#87CEEB", FOG_START, FOG_END]} />
 
       <GpuCompiler />
       <FpsCounter fpsTextRef={fpsTextRef} />
@@ -149,6 +149,10 @@ export const GameScene = ({
       <Clouds mapSize={MAP_SIZE} isPaused={isPaused || !isGameStarted} />
 
       <ParticleManager />
+      <ItemDropManager
+        isPaused={isPaused || !isGameStarted}
+        playerPosRef={playerPosRef}
+      />
 
       <Player
         isPaused={isPaused || !isGameStarted}
@@ -161,6 +165,7 @@ export const GameScene = ({
         seed={currentWorldSeed}
         posRef={playerPosRef}
         onBlockBreak={handleBlockBreakWithParticles}
+        onBlockPlace={onBlockPlace} // <-- Передаем в Player
         onMiningHit={handleMiningHit}
       />
 

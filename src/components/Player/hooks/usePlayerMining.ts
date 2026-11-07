@@ -3,8 +3,7 @@ import type { RefObject } from "react";
 import * as THREE from "three";
 import { crackMaterials } from "../../../utils/materials";
 import { getGlobalBlock } from "../../../store/chunkStore";
-
-import { blockStore } from "../../../store/blockStore";
+import { inventoryStore } from "../../../store/inventoryStore";
 import { IS_MOBILE } from "../../../utils/constants";
 import { mobileControls } from "../../../utils/mobileControls";
 
@@ -14,25 +13,32 @@ const tempVisualTarget = new THREE.Vector3();
 
 interface UsePlayerMiningProps {
   camera: THREE.Camera;
-  isMining: React.MutableRefObject<boolean>;
-  mineReleaseTime: React.MutableRefObject<number>;
+  isMiningRef: React.MutableRefObject<boolean>; // Добавили Ref в название
+  isBuildingRef: React.MutableRefObject<boolean>; // Добавили Ref в название
+  mineReleaseTimeRef: React.MutableRefObject<number>; // Добавили Ref в название
   onBlockBreak?: (x: number, y: number, z: number, blockType?: number) => void;
+  onBlockPlace?: (x: number, y: number, z: number, blockType: number) => void;
   onMiningHit?: (x: number, y: number, z: number, blockType?: number) => void;
+  posRef: React.MutableRefObject<{ x: number; y: number; z: number }>;
+  outlineMeshRef: React.RefObject<THREE.LineSegments | null>;
 }
 
 export function usePlayerMining({
   camera,
-  isMining,
-  mineReleaseTime,
+  isMiningRef,
+  isBuildingRef,
+  mineReleaseTimeRef,
   onBlockBreak,
+  onBlockPlace,
   onMiningHit,
+  posRef,
+  outlineMeshRef,
 }: UsePlayerMiningProps) {
   const mineProgress = useRef(0);
   const mineTarget = useRef<THREE.Vector3 | null>(null);
   const particleTimer = useRef(0);
   const recentlyBrokenRef = useRef<Set<string>>(new Set());
 
-  // Воксельный Raycast 3D DDA (в 1000 раз быстрее ThreeJS Raycaster)
   const getVoxelHit = (
     rayOrigin: THREE.Vector3,
     rayDir: THREE.Vector3,
@@ -42,9 +48,9 @@ export function usePlayerMining({
     let y = Math.floor(rayOrigin.y / BLOCK_SIZE + 1.0);
     let z = Math.floor(rayOrigin.z / BLOCK_SIZE + 0.5);
 
-    const stepX = Math.sign(rayDir.x);
-    const stepY = Math.sign(rayDir.y);
-    const stepZ = Math.sign(rayDir.z);
+    const stepX = Math.sign(rayDir.x),
+      stepY = Math.sign(rayDir.y),
+      stepZ = Math.sign(rayDir.z);
 
     const voxelEdgeX =
       stepX > 0 ? (x + 0.5) * BLOCK_SIZE : (x - 0.5) * BLOCK_SIZE;
@@ -61,17 +67,15 @@ export function usePlayerMining({
     const tDeltaZ = stepZ !== 0 ? BLOCK_SIZE / Math.abs(rayDir.z) : Infinity;
 
     let hitDistance = 0;
-    let normal = new THREE.Vector3();
+    const normal = new THREE.Vector3();
 
     for (let i = 0; i < 20; i++) {
       if (hitDistance > maxDist) break;
 
-      // const bType = getBlockType(x, y, z);
       const bType = getGlobalBlock(x, y, z);
-      const isBroken = blockStore.isBlockBroken(x, y, z);
       const isRecentlyBroken = recentlyBrokenRef.current.has(`${x},${y},${z}`);
 
-      if (bType !== 0 && !isBroken && !isRecentlyBroken) {
+      if (bType > 0 && !isRecentlyBroken) {
         return { x, y, z, normal, distance: hitDistance, blockType: bType };
       }
 
@@ -98,33 +102,46 @@ export function usePlayerMining({
   const updateMining = (
     dt: number,
     now: number,
-    crackMeshRef: RefObject<THREE.Mesh>,
+    crackGroupRef: RefObject<THREE.Group>,
   ) => {
     const rayDir = new THREE.Vector3();
+    let shouldCastRay = true; // Флаг, пускать ли вообще луч
 
-    // === ИСПРАВЛЕНИЕ: ОТКУДА СТРЕЛЯТЬ ЛУЧОМ? ===
-    if (IS_MOBILE && mobileControls.mineCoords) {
-      // Переводим 2D координаты пальца в 3D направление
-      const mouse = new THREE.Vector2(
-        (mobileControls.mineCoords.x / window.innerWidth) * 2 - 1,
-        -(mobileControls.mineCoords.y / window.innerHeight) * 2 + 1,
-      );
-      const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(mouse, camera);
-      rayDir.copy(raycaster.ray.direction);
-    } else {
-      // На ПК стреляем из центра экрана
-      camera.getWorldDirection(rayDir);
-    }
-    rayDir.normalize();
-
-    // === ИСПРАВЛЕНИЕ: ЧЬЁ СОСТОЯНИЕ ЧИТАТЬ? ===
-    const isMiningNow = IS_MOBILE ? mobileControls.isMining : isMining.current;
+    const isMiningNow = IS_MOBILE
+      ? mobileControls.isMining
+      : isMiningRef.current;
+    const isBuildingNow = IS_MOBILE
+      ? mobileControls.isBuilding
+      : isBuildingRef.current;
     const releaseTimeNow = IS_MOBILE
       ? mobileControls.mineReleaseTime
-      : mineReleaseTime.current;
+      : mineReleaseTimeRef.current;
 
-    const hit = getVoxelHit(camera.position, rayDir, MAX_MINING_DISTANCE);
+    // ===== УМНЫЙ РЕЙКАСТ =====
+    if (IS_MOBILE) {
+      if (mobileControls.mineCoords) {
+        // Если есть позиция пальца, пускаем луч оттуда!
+        const ndcX = (mobileControls.mineCoords.x / window.innerWidth) * 2 - 1;
+        const ndcY =
+          -(mobileControls.mineCoords.y / window.innerHeight) * 2 + 1;
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+        rayDir.copy(raycaster.ray.direction);
+      } else {
+        // Если палец еще ни разу не коснулся экрана - не показываем выделение
+        shouldCastRay = false;
+      }
+    } else {
+      // На ПК всегда пускаем луч из центра экрана (куда смотрит камера)
+      camera.getWorldDirection(rayDir);
+    }
+
+    rayDir.normalize();
+
+    // Пускаем луч только если нужно (чтобы скрыть рамку в начале игры на мобилке)
+    const hit = shouldCastRay
+      ? getVoxelHit(camera.position, rayDir, MAX_MINING_DISTANCE)
+      : null;
 
     if (hit) {
       tempVisualTarget.set(
@@ -132,6 +149,72 @@ export function usePlayerMining({
         (hit.y - 0.5) * BLOCK_SIZE,
         hit.z * BLOCK_SIZE,
       );
+
+      // --- ОБВОДКА (ЧЕРНАЯ РАМКА) ---
+      // Рамка будет следовать за пальцем во время стройки/добычи,
+      // а когда палец отпущен — вернется в центр экрана к прицелу.
+      if (outlineMeshRef?.current) {
+        outlineMeshRef.current.visible = true;
+        outlineMeshRef.current.position.copy(tempVisualTarget);
+      }
+
+      // ... дальше код остается без изменений (логика стройки и добычи)
+
+      if (isBuildingNow) {
+        if (IS_MOBILE) mobileControls.isBuilding = false;
+        else isBuildingRef.current = false;
+
+        const placeX = hit.x + hit.normal.x;
+        const placeY = hit.y + hit.normal.y;
+        const placeZ = hit.z + hit.normal.z;
+
+        const pX = posRef.current.x,
+          pY = posRef.current.y,
+          pZ = posRef.current.z;
+        const pxMin = pX - 0.28,
+          pxMax = pX + 0.28;
+        const pyMin = pY,
+          pyMax = pY + 2.7;
+        const pzMin = pZ - 0.28,
+          pzMax = pZ + 0.28;
+
+        const bx = placeX * BLOCK_SIZE,
+          by = (placeY - 0.5) * BLOCK_SIZE,
+          bz = placeZ * BLOCK_SIZE;
+        const bxMin = bx - 0.75,
+          bxMax = bx + 0.75;
+        const byMin = by - 0.75,
+          byMax = by + 0.75;
+        const bzMin = bz - 0.75,
+          bzMax = bz + 0.75;
+
+        const isIntersecting =
+          pxMin < bxMax &&
+          pxMax > bxMin &&
+          pyMin < byMax &&
+          pyMax > byMin &&
+          pzMin < bzMax &&
+          pzMax > bzMin;
+
+        if (!isIntersecting) {
+          const activeItem = inventoryStore.getActiveItem();
+          if (activeItem && activeItem.count > 0 && onBlockPlace) {
+            onBlockPlace(placeX, placeY, placeZ, activeItem.blockType);
+            inventoryStore.consumeActiveItem();
+
+            window.dispatchEvent(
+              new CustomEvent("spawn-mining-particles", {
+                detail: {
+                  x: placeX,
+                  y: placeY,
+                  z: placeZ,
+                  blockType: activeItem.blockType,
+                },
+              }),
+            );
+          }
+        }
+      }
 
       if (isMiningNow) {
         if (
@@ -147,9 +230,7 @@ export function usePlayerMining({
         particleTimer.current += dt;
 
         if (particleTimer.current >= 0.15) {
-          if (onMiningHit) {
-            onMiningHit(hit.x, hit.y, hit.z, hit.blockType);
-          }
+          if (onMiningHit) onMiningHit(hit.x, hit.y, hit.z, hit.blockType);
           particleTimer.current = 0;
         }
 
@@ -166,14 +247,20 @@ export function usePlayerMining({
         }
       }
     } else {
+      if (outlineMeshRef?.current) {
+        outlineMeshRef.current.visible = false;
+      }
       if (isMiningNow) {
         mineTarget.current = null;
         mineProgress.current = 0;
         particleTimer.current = 0;
       }
+      if (isBuildingNow) {
+        if (IS_MOBILE) mobileControls.isBuilding = false;
+        else isBuildingRef.current = false;
+      }
     }
 
-    // ИСПРАВЛЕНИЕ: Заменяем mineReleaseTime.current на releaseTimeNow
     if (!isMiningNow && mineProgress.current > 0) {
       if (now - releaseTimeNow > 500) {
         mineProgress.current = 0;
@@ -181,14 +268,34 @@ export function usePlayerMining({
       }
     }
 
-    if (crackMeshRef.current) {
-      if (mineProgress.current > 0 && mineTarget.current) {
-        crackMeshRef.current.visible = true;
-        crackMeshRef.current.position.copy(mineTarget.current);
+    if (crackGroupRef.current) {
+      if (mineProgress.current > 0 && mineTarget.current && hit) {
+        crackGroupRef.current.visible = true;
+        crackGroupRef.current.position.copy(mineTarget.current);
+
         const stage = Math.min(9, Math.floor(mineProgress.current * 10));
-        crackMeshRef.current.material = crackMaterials[stage];
+        const activeMaterial = crackMaterials[stage];
+
+        const checkSolid = (x: number, y: number, z: number) => {
+          return getGlobalBlock(x, y, z) > 0;
+        };
+
+        const neighbors = [
+          checkSolid(hit.x + 1, hit.y, hit.z),
+          checkSolid(hit.x - 1, hit.y, hit.z),
+          checkSolid(hit.x, hit.y + 1, hit.z),
+          checkSolid(hit.x, hit.y - 1, hit.z),
+          checkSolid(hit.x, hit.y, hit.z + 1),
+          checkSolid(hit.x, hit.y, hit.z - 1),
+        ];
+
+        crackGroupRef.current.children.forEach((child, idx) => {
+          const mesh = child as THREE.Mesh;
+          mesh.material = activeMaterial;
+          mesh.visible = !neighbors[idx];
+        });
       } else {
-        crackMeshRef.current.visible = false;
+        crackGroupRef.current.visible = false;
       }
     }
   };

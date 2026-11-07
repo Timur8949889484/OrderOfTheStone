@@ -13,6 +13,8 @@ import { useChunkManager } from "./utils/useChunkManager";
 
 import { MAP_SIZE, CHUNK_SIZE } from "./utils/constants";
 import { initTerrainSeed } from "./utils/terrain";
+import { inventoryStore } from "./store/inventoryStore";
+import { blockStore } from "./store/blockStore"; // <-- ДОБАВИЛИ ЭТО
 import "./App.scss";
 
 const BLOCK_SIZE = 1.5;
@@ -25,9 +27,7 @@ function App() {
     controlsRef as RefObject<React.ComponentRef<typeof PointerLockControls>>,
   );
 
-  const { handleBlockBreak } = useBlockManager(
-    gameState.currentWorld?.modified_blocks,
-  );
+  const { handleBlockBreak, handleBlockPlace } = useBlockManager();
 
   const { currentWorldIdRef, playerPosRef, timeRef, saveWorldData } =
     useWorldSave(gameState.currentWorld);
@@ -58,13 +58,16 @@ function App() {
     gameState.currentWorld?.id,
   );
 
-  const handleExitToMenu = () => {
+  const handleExitToMenu = async () => {
     if (controlsRef.current) controlsRef.current.unlock();
+
+    // 1. Ждем сохранения ДО того, как спрячем чанки!
+    await saveWorldData();
+
+    // 2. Теперь безопасно скрываем всё и открываем меню
     gameState.setIsPaused(true);
     gameState.setIsGameStarted(false);
     gameState.setIsGenerating(false);
-
-    saveWorldData();
 
     currentWorldIdRef.current = null;
     gameState.setCurrentWorld(null);
@@ -98,6 +101,10 @@ function App() {
                 : { x: spawn, y: 25 * BLOCK_SIZE, z: spawn };
 
               timeRef.current = world.time_of_day || 0;
+
+              // СИНХРОННАЯ ИНИЦИАЛИЗАЦИЯ (Очень важно делать это ДО setIsGenerating)
+              inventoryStore.init(world.inventory);
+              blockStore.init(world.modified_blocks); // <-- НОВОЕ: Загружаем сломанные блоки сразу!
 
               gameState.setCurrentWorld(world);
               gameState.setIsGenerating(true);
@@ -135,6 +142,7 @@ function App() {
           currentChunkX={currentChunkX}
           currentChunkZ={currentChunkZ}
           onBlockBreak={handleBlockBreak}
+          onBlockPlace={handleBlockPlace}
           controlsRef={controlsRef}
           fpsTextRef={gameState.fpsTextRef as RefObject<HTMLDivElement>}
           setShowFPS={gameState.setShowFPS}

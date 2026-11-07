@@ -10,8 +10,9 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
   const startTouch = useRef<{ x: number; y: number } | null>(null);
   const lastTouch = useRef<{ x: number; y: number } | null>(null);
 
-  // Флаг: мы сейчас ломаем блок или крутим головой?
   const isSwiping = useRef(false);
+  const touchStartTime = useRef<number>(0);
+  const holdTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (isPaused) {
@@ -19,6 +20,9 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
       startTouch.current = null;
       lastTouch.current = null;
       mobileControls.isMining = false;
+      mobileControls.isBuilding = false;
+      mobileControls.mineCoords = null; // При паузе обнуляем
+      if (holdTimeout.current) clearTimeout(holdTimeout.current);
       return;
     }
 
@@ -27,7 +31,8 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
       if (
         target.closest(".joystick-zone") ||
         target.closest(".jump-btn") ||
-        target.closest(".pause-btn-mobile")
+        target.closest(".pause-btn-mobile") ||
+        target.closest(".hotbar")
       ) {
         return;
       }
@@ -39,14 +44,20 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
         if (touch.clientX > window.innerWidth / 2) {
           touchId.current = touch.identifier;
 
-          // Запоминаем, где палец коснулся экрана
           startTouch.current = { x: touch.clientX, y: touch.clientY };
           lastTouch.current = { x: touch.clientX, y: touch.clientY };
           isSwiping.current = false;
+          touchStartTime.current = performance.now();
 
-          // Начинаем ломать блок
-          mobileControls.isMining = true;
+          // ЗАПОМИНАЕМ КООРДИНАТЫ ПАЛЬЦА ДЛЯ СТРОЙКИ/ДОБЫЧИ
           mobileControls.mineCoords = { x: touch.clientX, y: touch.clientY };
+
+          holdTimeout.current = setTimeout(() => {
+            if (!isSwiping.current && touchId.current !== null) {
+              mobileControls.isMining = true;
+            }
+          }, 200);
+
           break;
         }
       }
@@ -59,26 +70,27 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const touch = e.changedTouches[i];
         if (touch.identifier === touchId.current) {
-          // Вычисляем, как далеко ушел палец от первоначальной точки
           const dxStart = touch.clientX - startTouch.current.x;
           const dyStart = touch.clientY - startTouch.current.y;
           const distance = Math.sqrt(dxStart * dxStart + dyStart * dyStart);
 
-          // Если палец ушел больше чем на 10 пикселей - это свайп!
           if (!isSwiping.current && distance > 10) {
             isSwiping.current = true;
-
-            // Прекращаем ломать блок, так как крутим головой
+            if (holdTimeout.current) clearTimeout(holdTimeout.current);
             mobileControls.isMining = false;
+            // ВАЖНО: Мы больше НЕ обнуляем mineCoords здесь!
             mobileControls.mineReleaseTime = performance.now();
           }
 
+          // ВСЕГДА обновляем координаты, даже при свайпе.
+          // Это позволяет обводке скользить по блокам вслед за пальцем!
+          mobileControls.mineCoords = { x: touch.clientX, y: touch.clientY };
+
           if (isSwiping.current) {
-            // КРУТИМ КАМЕРУ
             const movementX = touch.clientX - lastTouch.current.x;
             const movementY = touch.clientY - lastTouch.current.y;
-
             const sensitivity = 0.005;
+
             euler.setFromQuaternion(camera.quaternion);
             euler.y -= movementX * sensitivity;
             euler.x -= movementY * sensitivity;
@@ -86,9 +98,6 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
             camera.quaternion.setFromEuler(euler);
 
             lastTouch.current = { x: touch.clientX, y: touch.clientY };
-          } else {
-            // ЕСЛИ НЕ СВАЙПАЕМ - просто обновляем микро-координаты для кирки
-            mobileControls.mineCoords = { x: touch.clientX, y: touch.clientY };
           }
         }
       }
@@ -98,13 +107,21 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
       if (touchId.current === null) return;
       for (let i = 0; i < e.changedTouches.length; i++) {
         if (e.changedTouches[i].identifier === touchId.current) {
-          touchId.current = null;
+          if (holdTimeout.current) clearTimeout(holdTimeout.current);
 
-          // Отпустили палец - отменяем ломание
+          const touchDuration = performance.now() - touchStartTime.current;
+
+          // Короткий тап без свайпа = установка блока
           if (!isSwiping.current) {
-            mobileControls.isMining = false;
-            mobileControls.mineReleaseTime = performance.now();
+            if (touchDuration < 200) {
+              mobileControls.isBuilding = true;
+            }
           }
+
+          touchId.current = null;
+          mobileControls.isMining = false;
+          // ВАЖНО: Не обнуляем mineCoords! Пусть рамка остается на последнем месте.
+          mobileControls.mineReleaseTime = performance.now();
         }
       }
     };
@@ -118,15 +135,17 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
       passive: false,
     });
 
-    // === НОВОЕ: Глобальные прерыватели ===
     const handleInterrupt = () => {
       touchId.current = null;
       mobileControls.isMining = false;
+      mobileControls.isBuilding = false;
+      mobileControls.mineCoords = null; // При прерывании обнуляем
       mobileControls.mineReleaseTime = performance.now();
+      if (holdTimeout.current) clearTimeout(holdTimeout.current);
     };
 
     window.addEventListener("blur", handleInterrupt);
-    document.addEventListener("contextmenu", (e) => e.preventDefault()); // Отключаем контекстное меню по долгому тапу
+    document.addEventListener("contextmenu", (e) => e.preventDefault());
 
     return () => {
       document.removeEventListener("touchstart", handleTouchStart);
@@ -134,7 +153,6 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
       document.removeEventListener("touchend", handleTouchEnd);
       document.removeEventListener("touchcancel", handleTouchEnd);
       window.removeEventListener("blur", handleInterrupt);
-      // === КОНЕЦ НОВОГО БЛОКА ===
     };
   }, [camera, isPaused]);
 }

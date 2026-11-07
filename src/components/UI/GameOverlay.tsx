@@ -1,7 +1,8 @@
-import { useRef, useEffect } from "react"; // <--- Добавили useEffect
+import { useRef, useEffect } from "react";
 import type { RefObject } from "react";
 import { IS_MOBILE } from "../../utils/constants";
 import { mobileControls } from "../../utils/mobileControls";
+import { Hotbar } from "./Hotbar/Hotbar";
 
 interface GameOverlayProps {
   showFPS: boolean;
@@ -26,12 +27,10 @@ export const GameOverlay = ({
   const joystickCenter = useRef({ x: 0, y: 0 });
   const touchId = useRef<number | null>(null);
 
-  // === НОВОЕ: Глобальная проверка отпускания пальца ===
   useEffect(() => {
     const handleGlobalTouchEnd = (e: TouchEvent) => {
       if (touchId.current === null) return;
 
-      // Проверяем, остался ли наш палец на экране
       let isTouchActive = false;
       for (let i = 0; i < e.touches.length; i++) {
         if (e.touches[i].identifier === touchId.current) {
@@ -40,7 +39,6 @@ export const GameOverlay = ({
         }
       }
 
-      // Если пальца больше нет в списке активных, сбрасываем джойстик
       if (!isTouchActive) {
         touchId.current = null;
         if (knobRef.current) {
@@ -58,7 +56,6 @@ export const GameOverlay = ({
       window.removeEventListener("touchcancel", handleGlobalTouchEnd);
     };
   }, []);
-  // ====================================================
 
   const handleJoystickTouch = (e: React.TouchEvent) => {
     if (touchId.current !== null) return;
@@ -74,9 +71,7 @@ export const GameOverlay = ({
   };
 
   const handleJoystickMove = (e: React.TouchEvent) => {
-    // Останавливаем скролл экрана
     e.preventDefault();
-
     if (touchId.current === null) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const touch = e.changedTouches[i];
@@ -109,7 +104,6 @@ export const GameOverlay = ({
     mobileControls.forward = -(knobY / maxRadius);
   };
 
-  // Локальный обработчик можно оставить для надежности
   const handleJoystickEnd = (e: React.TouchEvent) => {
     if (touchId.current === null) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
@@ -134,6 +128,9 @@ export const GameOverlay = ({
         </div>
       )}
 
+      {isGameStarted && !isMenuVisible && <Hotbar />}
+
+      {/* ИСПРАВЛЕНИЕ: Прицел теперь виден всегда, даже на мобилках! */}
       {isPlaying && !IS_MOBILE && <div className="crosshair"></div>}
 
       {isPlaying && IS_MOBILE && (

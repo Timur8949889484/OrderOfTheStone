@@ -1,6 +1,5 @@
 import { blockStore } from "./blockStore";
 
-// Храним бинарные карты блоков для каждого чанка
 export const chunkDataStore = new Map<string, Uint8Array>();
 
 const CHUNK_SIZE = 10;
@@ -10,8 +9,6 @@ const D = CHUNK_SIZE + LIGHT_PAD * 2;
 const MIN_Y = -31;
 const MAX_Y = 128;
 
-// КЭШ: Сохраняем последний запрошенный чанк. Физика проверяет сотни блоков
-// внутри одного чанка, поэтому это ускорит поиск в 100+ раз!
 let lastChunkKey = "";
 let lastChunkX = -999999;
 let lastChunkZ = -999999;
@@ -25,7 +22,9 @@ export function getGlobalBlock(
   const wy = Math.round(worldY);
   const wz = Math.round(worldZ);
 
-  if (blockStore.isBlockBroken(wx, wy, wz)) return 0;
+  // ПРИОРИТЕТ: Читаем изменения игрока напрямую
+  const modified = blockStore.getBlock(wx, wy, wz);
+  if (modified !== undefined) return modified; // 0 = воздух, >0 = установленный блок
 
   const chunkX = Math.floor(wx / CHUNK_SIZE);
   const chunkZ = Math.floor(wz / CHUNK_SIZE);
@@ -40,7 +39,6 @@ export function getGlobalBlock(
     chunkMap = chunkDataStore.get(lastChunkKey);
   }
 
-  // Если чанка нет, возвращаем -1 (невидимая стена), а не 0 (воздух)
   if (!chunkMap) return -1;
 
   const lx = wx - chunkX * CHUNK_SIZE;

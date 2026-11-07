@@ -1,4 +1,5 @@
-import { useRef, useMemo, useEffect } from "react";
+// src/components/Particles/BlockParticles.tsx
+import { useRef, useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { getBlockType } from "../../utils/terrain";
@@ -16,7 +17,37 @@ interface BlockParticlesProps {
   onComplete: (id: number) => void;
 }
 
-// ВОТ ЗДЕСЬ ОБЯЗАТЕЛЬНО ДОЛЖНО БЫТЬ СЛОВО export
+// ВЫНОСИМ ЛОГИКУ С MATH.RANDOM ЗА ПРЕДЕЛЫ КОМПОНЕНТА!
+// Теперь React не будет ругаться на "impure function".
+function createPhysics(
+  count: number,
+  position: [number, number, number],
+  speedMultiplier: number,
+) {
+  const pos = new Float32Array(count * 3);
+  const vel = new Float32Array(count * 3);
+  const scale = new Float32Array(count);
+  const shrink = new Float32Array(count);
+  const delay = new Float32Array(count);
+
+  const spread = 0.6;
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = position[0] + (Math.random() - 0.5) * spread;
+    pos[i * 3 + 1] = position[1] + (Math.random() - 0.5) * spread;
+    pos[i * 3 + 2] = position[2] + (Math.random() - 0.5) * spread;
+
+    vel[i * 3] = (Math.random() - 0.5) * 3 * speedMultiplier;
+    vel[i * 3 + 1] = Math.random() * 2.5 * speedMultiplier + 0.5;
+    vel[i * 3 + 2] = (Math.random() - 0.5) * 3 * speedMultiplier;
+
+    scale[i] = Math.random() * 0.2 + 0.1;
+    shrink[i] = Math.random() * 0.8 + 0.5;
+    delay[i] = Math.random() * 0.1 + 0.1;
+  }
+
+  return { pos, vel, scale, shrink, delay };
+}
+
 export const BlockParticles = ({
   id,
   position,
@@ -26,33 +57,14 @@ export const BlockParticles = ({
   onComplete,
 }: BlockParticlesProps) => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
-
-  // Data-Oriented Design: Вместо объектов используем плоские массивы чисел! 0 мусора в памяти.
-  const { pos, vel, scale, shrink, delay } = useMemo(() => {
-    const pos = new Float32Array(count * 3);
-    const vel = new Float32Array(count * 3);
-    const scale = new Float32Array(count);
-    const shrink = new Float32Array(count);
-    const delay = new Float32Array(count);
-
-    const spread = 0.6;
-    for (let i = 0; i < count; i++) {
-      pos[i * 3] = position[0] + (Math.random() - 0.5) * spread;
-      pos[i * 3 + 1] = position[1] + (Math.random() - 0.5) * spread;
-      pos[i * 3 + 2] = position[2] + (Math.random() - 0.5) * spread;
-
-      vel[i * 3] = (Math.random() - 0.5) * 3 * speedMultiplier;
-      vel[i * 3 + 1] = Math.random() * 2.5 * speedMultiplier + 0.5;
-      vel[i * 3 + 2] = (Math.random() - 0.5) * 3 * speedMultiplier;
-
-      scale[i] = Math.random() * 0.2 + 0.1;
-      shrink[i] = Math.random() * 0.8 + 0.5;
-      delay[i] = Math.random() * 0.1 + 0.1;
-    }
-    return { pos, vel, scale, shrink, delay };
-  }, [position, count, speedMultiplier]);
-
   const ageRef = useRef(0);
+
+  const physicsRef = useRef<ReturnType<typeof createPhysics> | null>(null);
+
+  // ИСПРАВЛЕНИЕ ДЛЯ ЛИНТЕРА: Строго "== null"
+  if (physicsRef.current == null) {
+    physicsRef.current = createPhysics(count, position, speedMultiplier);
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => onComplete(id), 600);
@@ -60,7 +72,9 @@ export const BlockParticles = ({
   }, [id, onComplete]);
 
   useFrame(({ camera }, delta) => {
-    if (!meshRef.current) return;
+    if (!meshRef.current || !physicsRef.current) return;
+
+    const { pos, vel, scale, shrink, delay } = physicsRef.current;
     const safeDelta = Math.min(delta, 0.05);
     ageRef.current += safeDelta;
     const currentAge = ageRef.current;
@@ -74,7 +88,6 @@ export const BlockParticles = ({
       let vy = vel[i * 3 + 1];
       let vz = vel[i * 3 + 2];
 
-      // Если частица еще в движении
       if (vy !== 0 || vx !== 0 || vz !== 0) {
         vy -= 18 * safeDelta;
 
@@ -95,7 +108,7 @@ export const BlockParticles = ({
             py = blockTopY + 0.02;
             vx = 0;
             vy = 0;
-            vz = 0; // Упали на землю - останавливаемся
+            vz = 0;
           } else {
             py = nextY;
           }
@@ -122,11 +135,11 @@ export const BlockParticles = ({
       const currentScale = Math.max(0, scale[i]);
 
       dummy.position.set(px, py, pz);
-      dummy.quaternion.copy(camera.quaternion); // Частицы смотрят в камеру
+      dummy.quaternion.copy(camera.quaternion);
       dummy.scale.set(currentScale, currentScale, currentScale);
       dummy.updateMatrix();
 
-      meshRef.current!.setMatrixAt(i, dummy.matrix);
+      meshRef.current.setMatrixAt(i, dummy.matrix);
     }
 
     meshRef.current.instanceMatrix.needsUpdate = true;
@@ -135,17 +148,19 @@ export const BlockParticles = ({
   return (
     <instancedMesh
       ref={meshRef}
-      args={[undefined as any, undefined as any, count]}
+      args={[
+        null as unknown as THREE.BufferGeometry,
+        null as unknown as THREE.Material,
+        count,
+      ]}
       frustumCulled={false}
     >
       <planeGeometry args={[1, 1]} />
-      <meshStandardMaterial
+      <meshBasicMaterial
         map={texture}
         side={THREE.DoubleSide}
         transparent
         alphaTest={0.1}
-        roughness={0.9}
-        metalness={0.1}
       />
     </instancedMesh>
   );

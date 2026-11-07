@@ -1,4 +1,6 @@
+// src/utils/terrain.ts
 import { createNoise2D } from "simplex-noise";
+
 import alea from "alea";
 import {
   BLOCK_AIR,
@@ -46,9 +48,6 @@ export function getDirtDepth(worldX: number, worldZ: number): number {
 // БИОМЫ (Макро-шум)
 // ==========================================
 export function getBiome(worldX: number, worldZ: number) {
-  // НАСТРОЙКА РАЗМЕРА ЛЕСОВ В ЧАНКАХ (1 чанк = 10 блоков)
-  // Сейчас стоит 15 чанков (примерно 150 блоков в ширину).
-  // Можешь менять это число (например, поставить 8 для маленьких лесов или 30 для огромных)
   const BIOME_SIZE_CHUNKS = 15;
   const scale = 1 / (BIOME_SIZE_CHUNKS * 10);
 
@@ -75,20 +74,15 @@ export function getBlockType(x: number, y: number, z: number): number {
 }
 
 // ==========================================
-// ГЕНОТИПЫ ДЕРЕВЬЕВ
-// ==========================================
-
-// 1. НАХОДИМ И ОБНОВЛЯЕМ ФУНКЦИЮ getTreeData (Шансы спавна)
-// 1. ОБНОВЛЕННАЯ ФУНКЦИЯ getTreeData (Делаем леса гуще!)
-
-// ==========================================
 // ПОИСК ЦЕНТРОВ ЛЕСОВ ДЛЯ ИГГДРАСИЛЕЙ
 // ==========================================
-const yggCache = new Map<string, { x: number; z: number }[]>(); // <--- КЭШ (Хранит данные в ОЗУ)
+const yggCache = new Map<string, { x: number; z: number }[]>();
 
-function getYggdrasilsInCell(cellX: number, cellZ: number) {
+function getYggdrasilsInCell(
+  cellX: number,
+  cellZ: number,
+): { x: number; z: number }[] {
   const key = `${cellX}_${cellZ}`;
-  // Если мы уже считали этот квадрат, отдаем мгновенно!
   if (yggCache.has(key)) return yggCache.get(key)!;
 
   const prng = alea(`ygg_${cellX}_${cellZ}`);
@@ -105,14 +99,14 @@ function getYggdrasilsInCell(cellX: number, cellZ: number) {
   if (biome === "forest_medium") count = 2;
   if (biome === "forest_large") count = 3;
 
-  const positions = [];
+  // ИСПРАВЛЕНИЕ: Явно указали тип массива { x: number; z: number }[]
+  const positions: { x: number; z: number }[] = [];
   for (let i = 0; i < count; i++) {
     const offsetX = i === 0 ? 0 : Math.floor((prng() - 0.5) * 35);
     const offsetZ = i === 0 ? 0 : Math.floor((prng() - 0.5) * 35);
     positions.push({ x: centerX + offsetX, z: centerZ + offsetZ });
   }
 
-  // Запоминаем результат навсегда
   yggCache.set(key, positions);
   return positions;
 }
@@ -129,7 +123,6 @@ export function getTreeData(worldX: number, worldZ: number) {
     if (treeNoise < 0.88) return null;
   }
 
-  // 2. ЗАЩИТНАЯ ЗОНА
   const cellX = Math.floor(worldX / 100);
   const cellZ = Math.floor(worldZ / 100);
   for (let cx = cellX - 1; cx <= cellX + 1; cx++) {
@@ -139,8 +132,6 @@ export function getTreeData(worldX: number, worldZ: number) {
         const dx = worldX - ygg.x;
         const dz = worldZ - ygg.z;
 
-        // ИСПРАВЛЕНИЕ: Увеличиваем радиус защиты с 12 до 35 блоков!
-        // Теперь огромные деревья будут стоять на просторных полянах.
         if (dx * dx + dz * dz < 35 * 35) {
           return null;
         }
@@ -150,7 +141,7 @@ export function getTreeData(worldX: number, worldZ: number) {
 
   const prng = alea(`${worldX}_${worldZ}`);
   const rand = prng();
-  let type = 1;
+  let type: number;
 
   if (biome === "plains") {
     type = rand > 0.8 ? Math.floor(prng() * 3) + 4 : Math.floor(prng() * 3) + 1;
@@ -166,33 +157,27 @@ export function getTreeData(worldX: number, worldZ: number) {
 
   return { type, prng };
 }
+
 // ==========================================
-// КИСТИ ДЛЯ РИСОВАНИЯ (Купола, Цилиндры, Ветки)
+// КИСТИ ДЛЯ РИСОВАНИЯ
 // ==========================================
 
 type SetBlockFn = (x: number, y: number, z: number, type: number) => void;
 
-// КИСТЬ: Маленькие деревья (Не трогаем)
 function drawSmallLeaves(
   cx: number,
-  cy: number, // cy - это верхушка ствола
+  cy: number,
   cz: number,
-  prng: () => number, // Передаем генератор для случайных углов
+  prng: () => number,
   setBlock: SetBlockFn,
 ) {
-  // Идем сверху вниз (от +1 блока над стволом до -2 блоков вниз)
   for (let y = 1; y >= -2; y--) {
-    // Верхние 2 слоя (1 и 0) имеют радиус 1 (размер 3x3)
-    // Нижние 2 слоя (-1 и -2) имеют радиус 2 (размер 5x5)
     const radius = y === 1 || y === 0 ? 1 : 2;
 
     for (let x = -radius; x <= radius; x++) {
       for (let z = -radius; z <= radius; z++) {
-        // Обрезаем углы, чтобы крона была круглой, а не квадратной
         if (Math.abs(x) === radius && Math.abs(z) === radius) {
-          // Самый верхний слой всегда крестик (убираем все 4 угла)
           if (y === 1) continue;
-          // Для широких слоев 5x5 шанс убрать угол 50%, чтобы листва была "рваной"
           if (radius === 2 && prng() > 0.5) continue;
         }
 
@@ -206,7 +191,7 @@ function drawSmallLeaves(
     }
   }
 }
-// КИСТЬ: Средние Бонсаи (Не трогаем)
+
 function drawBonsaiLeaves(
   cx: number,
   cy: number,
@@ -260,8 +245,6 @@ function drawBonsaiLeaves(
   }
 }
 
-// НОВАЯ КИСТЬ: Гигантская листва (Для больших деревьев)
-// Дает +60% объема, глубоко свисает и "обнимает" толстые ветки.
 function drawGiantLeaves(
   cx: number,
   cy: number,
@@ -280,7 +263,6 @@ function drawGiantLeaves(
         let isInside = false;
 
         if (y >= 0) {
-          // Верхняя часть кроны
           if (
             (x * x) / (radiusXZ * radiusXZ) +
               (y * y) / (heightY * heightY) +
@@ -290,8 +272,6 @@ function drawGiantLeaves(
             isInside = true;
           }
         } else {
-          // НИЖНЯЯ ЧАСТЬ (Пухлая и глубокая)
-          // Используем квадратичную формулу (t * t), чтобы листва не сужалась сразу, а свисала массивным "колоколом"
           const t = Math.abs(y) / (dropY + 1);
           const lowerRadius = radiusXZ * (1.0 - t * t);
           if (
@@ -308,7 +288,6 @@ function drawGiantLeaves(
           const worldY = Math.round(cy + y);
           const worldZ = Math.round(cz + z);
 
-          // Рваные края (шум)
           const distToEdge = Math.sqrt(x * x + z * z) / radiusXZ;
           if (distToEdge > 0.75) {
             const pseudoRandom = Math.abs(
@@ -400,7 +379,6 @@ export function buildTree(
 
   if (type >= 1 && type <= 3) {
     const h = Math.floor(prng() * 3) + 4;
-    // ry - 2: ствол начинается на 2 блока под землей. h + 2: компенсируем высоту.
     drawCylinder(rx, ry - 2, rz, h + 2, 0.5, BLOCK_OAK_LOG, setBlock);
     drawSmallLeaves(rx, ry + h, rz, prng, setBlock);
   } else if (type >= 4 && type <= 6) {
@@ -448,11 +426,10 @@ function drawYggdrasil(
   rx: number,
   ry: number,
   rz: number,
-  prng: any,
+  prng: () => number, // ИСПРАВЛЕНИЕ: Заменили 'any' на точную функцию генератора
   setBlock: SetBlockFn,
 ) {
   const h = Math.floor(prng() * 25) + 40;
-  // Иггдрасиль уходит под землю аж на 4 блока (глубокие корни)
   drawCylinder(rx, ry - 4, rz, h + 4, 2.5, BLOCK_OAK_LOG, setBlock);
 
   const branches = Math.floor(prng() * 5) + 6;
@@ -483,7 +460,6 @@ function drawYggdrasil(
   drawGiantLeaves(rx, ry + h + 2, rz, 14, 8, 6, setBlock);
 }
 
-// Эта функция вызывается из воркера для сеток 100x100
 export function buildYggdrasils(
   cellX: number,
   cellZ: number,
@@ -492,7 +468,6 @@ export function buildYggdrasils(
   const yggs = getYggdrasilsInCell(cellX, cellZ);
 
   for (const ygg of yggs) {
-    // Создаем отдельный рандом для формы конкретного дерева
     const prng = alea(`ygg_shape_${ygg.x}_${ygg.z}`);
     const wy = getSurfaceHeight(ygg.x, ygg.z) + 1;
     drawYggdrasil(ygg.x, wy, ygg.z, prng, setBlock);

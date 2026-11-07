@@ -16,13 +16,29 @@ interface TerrainManagerProps {
   isGenerating: boolean;
 }
 
+interface ChunkWorkerData {
+  blockTypeMap?: ArrayBuffer;
+  geometry?: {
+    pos: ArrayBuffer;
+    norm: ArrayBuffer;
+    uv: ArrayBuffer;
+    col: ArrayBuffer;
+    ind: ArrayBuffer;
+  };
+}
+
 export const TerrainManager = React.memo(
   ({ seed, playerChunkX, playerChunkZ, isGenerating }: TerrainManagerProps) => {
     const terrainGroup = useRef<THREE.Group>(null);
     const activeChunks = useRef(new Map<string, THREE.Group>());
     const queuedChunks = useRef(new Set<string>());
 
-    const handleChunkData = (chunkX: number, chunkZ: number, data: any) => {
+    // МЕНЯЕМ data: any НА data: ChunkWorkerData
+    const handleChunkData = (
+      chunkX: number,
+      chunkZ: number,
+      data: ChunkWorkerData,
+    ) => {
       if (!terrainGroup.current) return;
       const key = `${chunkX},${chunkZ}`;
 
@@ -235,14 +251,19 @@ export const TerrainManager = React.memo(
 
     // Оставляем очистку при полном размонтировании (на всякий случай)
     useEffect(() => {
+      // Сохраняем ссылки в локальные переменные, чтобы ESLint не ругался
+      // на возможное изменение .current к моменту очистки
+      const currentActiveChunks = activeChunks.current;
+      const currentQueuedChunks = queuedChunks.current;
+
       return () => {
-        activeChunks.current.forEach((group) => {
+        currentActiveChunks.forEach((group) => {
           group.children.forEach((child) =>
             (child as THREE.Mesh).geometry?.dispose(),
           );
         });
-        activeChunks.current.clear();
-        queuedChunks.current.clear();
+        currentActiveChunks.clear();
+        currentQueuedChunks.clear();
       };
     }, []);
 

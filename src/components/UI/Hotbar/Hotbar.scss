@@ -1,0 +1,114 @@
+// src/components/UI/Hotbar/Hotbar.scss
+.hotbar-container {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  pointer-events: none;
+}
+
+.hotbar {
+  display: flex;
+  background-color: rgba(35, 35, 35, 0.65); /* Темная полупрозрачная панель */
+  border: 3px solid #1a1a1a;
+  padding: 3px;
+  gap: 4px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(2px); /* Легкий блюр заднего плана */
+}
+
+.hotbar-slot {
+  width: 52px;
+  height: 52px;
+  /* ТЕМНЫЙ ПОЛУПРОЗРАЧНЫЙ ФОН: камень теперь будет ярко выделяться! */
+  background-color: rgba(0, 0, 0, 0.55);
+
+  /* Аккуратные темные фаски */
+  border-top: 3px solid #181818;
+  border-left: 3px solid #181818;
+  border-bottom: 3px solid rgba(255, 255, 255, 0.2);
+  border-right: 3px solid rgba(255, 255, 255, 0.2);
+
+  position: relative;
+  pointer-events: auto;
+  box-sizing: border-box;
+
+  /* Рамка активного слота */
+  &.active {
+    outline: 4px solid #ffffff;
+    outline-offset: -2px;
+    z-index: 10;
+  }
+
+  &:active {
+    transform: scale(0.96);
+  }
+}
+
+/* Сама иконка блока: увеличили размер и убрали ложные тени */
+.slot-item {
+  width: 86%; /* Было 70% — теперь блок заметно крупнее */
+  height: 86%; /* Было 70% */
+  position: absolute;
+  top: 7%;
+  left: 7%;
+  object-fit: contain;
+  image-rendering: pixelated; /* Сохраняем пиксельный стиль */
+  pointer-events: none;
+  background: transparent; /* Гарантируем прозрачный фон */
+  border: none;
+}
+
+/* Количество предметов в стаке */
+.slot-count {
+  position: absolute;
+  bottom: 1px;
+  right: 4px;
+  color: #ffffff;
+  font-family: monospace;
+  font-size: 22px; /* Было 16px — теперь цифры крупные и четкие */
+  font-weight: 900;
+  line-height: 1;
+  text-shadow:
+    2px 2px 0 #000,
+    -2px -2px 0 #000,
+    2px -2px 0 #000,
+    -2px 2px 0 #000,
+    0 2px 0 #000,
+    0 -2px 0 #000,
+    2px 0 0 #000,
+    -2px 0 0 #000; /* Четкая черная обводка со всех сторон */
+  pointer-events: none;
+  user-select: none;
+}
+
+/* МОБИЛЬНАЯ АДАПТАЦИЯ */
+@media (max-width: 768px), (max-height: 500px) {
+  .hotbar-container {
+    bottom: 8px;
+  }
+
+  .hotbar {
+    padding: 2px;
+    gap: 2px;
+    border-width: 2px;
+  }
+
+  .hotbar-slot {
+    width: 38px;
+    height: 38px;
+    border-width: 2px;
+
+    &.active {
+      outline-width: 3px;
+      outline-offset: -1px;
+    }
+  }
+
+  .slot-count {
+    font-size: 16px; /* Было 12px */
+    bottom: 1px;
+    right: 2px;
+  }
+}

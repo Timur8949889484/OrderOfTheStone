@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useMemo } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Edges } from "@react-three/drei";
 import * as THREE from "three";
@@ -9,10 +9,13 @@ import { usePlayerMining } from "./hooks/usePlayerMining";
 import { BlockBreakOverlay } from "../Cube/BlockBreakOverlay";
 import { useMobileCamera } from "./hooks/useMobileCamera";
 import { IS_MOBILE } from "../../utils/constants";
+import type { PointerLockControls } from "@react-three/drei";
 
 interface PlayerProps {
   isPaused: boolean;
-  controlsRef: React.RefObject<any>;
+  controlsRef: React.RefObject<React.ComponentRef<
+    typeof PointerLockControls
+  > | null>;
   setShowFPS: React.Dispatch<React.SetStateAction<boolean>>;
   mapSize: number;
   chunkSize: number;
@@ -21,6 +24,7 @@ interface PlayerProps {
   seed?: string;
   posRef: React.MutableRefObject<{ x: number; y: number; z: number }>;
   onBlockBreak: (x: number, y: number, z: number, blockType?: number) => void;
+  onBlockPlace: (x: number, y: number, z: number, blockType: number) => void;
   onMiningHit: (x: number, y: number, z: number, blockType?: number) => void;
 }
 
@@ -40,13 +44,21 @@ export function Player({
   worldId,
   posRef,
   onBlockBreak,
+  onBlockPlace,
   onMiningHit,
 }: PlayerProps) {
   const { camera } = useThree();
   const playerMeshRef = useRef<THREE.Mesh>(null!);
-  const crackMeshRef = useRef<THREE.Mesh>(null!);
+  const crackMeshRef = useRef<THREE.Group>(null!);
 
-  const { keysPressed, isMining, mineReleaseTime, zoomDistance } =
+  // --- НОВОЕ: Реф и геометрия для черной рамки выделения ---
+  const outlineMeshRef = useRef<THREE.LineSegments>(null!);
+  const outlineGeo = useMemo(
+    () => new THREE.EdgesGeometry(new THREE.BoxGeometry(1.502, 1.502, 1.502)),
+    [],
+  );
+
+  const { keysPressed, isMining, isBuilding, mineReleaseTime, zoomDistance } =
     usePlayerControls({
       isPaused,
       controlsRef,
@@ -66,13 +78,16 @@ export function Player({
 
   const { updateMining } = usePlayerMining({
     camera,
-    isMining, // Теперь без scene!
-    mineReleaseTime,
+    isMiningRef: isMining, // Переименовали ключи
+    isBuildingRef: isBuilding, // Переименовали ключи
+    mineReleaseTimeRef: mineReleaseTime, // Переименовали ключи
     onBlockBreak,
+    onBlockPlace,
     onMiningHit,
+    posRef,
+    outlineMeshRef,
   });
 
-  // НОВОЕ: Включаем мобильную камеру
   useMobileCamera(camera, isPaused);
 
   useEffect(() => {
@@ -101,7 +116,6 @@ export function Player({
         posRef.current.y + 1.5,
         posRef.current.z,
       );
-
       tempEuler.setFromQuaternion(camera.quaternion);
       playerMeshRef.current.rotation.y = tempEuler.y;
       playerMeshRef.current.visible = zoomDistance.current > 0.5;
@@ -112,7 +126,6 @@ export function Player({
       posRef.current.y + EYE_HEIGHT,
       posRef.current.z,
     );
-
     camera.getWorldDirection(tempBackVector);
     tempBackVector.negate().multiplyScalar(zoomDistance.current);
     camera.position.copy(tempEyesPosition).add(tempBackVector);
@@ -127,6 +140,11 @@ export function Player({
       </mesh>
 
       <BlockBreakOverlay ref={crackMeshRef} />
+
+      {/* --- НОВОЕ: Черная рамка выделения блока --- */}
+      <lineSegments ref={outlineMeshRef} geometry={outlineGeo} visible={false}>
+        <lineBasicMaterial color="#000000" transparent opacity={0.35} />
+      </lineSegments>
     </>
   );
 }

@@ -1,11 +1,38 @@
+// src/components/Cube/BlockBreakOverlay.tsx
 import { forwardRef } from "react";
 import * as THREE from "three";
 
-export const BlockBreakOverlay = forwardRef<THREE.Mesh>((_, ref) => {
+// Размер чуть больше 1.5, чтобы не рябило (z-fighting) с самим блоком
+const PLANE_SIZE = 1.502;
+const H = PLANE_SIZE / 2;
+
+export const BlockBreakOverlay = forwardRef<THREE.Group>((_, ref) => {
   return (
-    <mesh ref={ref} visible={false}>
-      <boxGeometry args={[1.503, 1.503, 1.503]} />
-      <meshBasicMaterial transparent={true} depthWrite={false} />
-    </mesh>
+    <group ref={ref} visible={false}>
+      {/* 0: Right (+x) */}
+      <mesh position={[H, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <planeGeometry args={[PLANE_SIZE, PLANE_SIZE]} />
+      </mesh>
+      {/* 1: Left (-x) */}
+      <mesh position={[-H, 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
+        <planeGeometry args={[PLANE_SIZE, PLANE_SIZE]} />
+      </mesh>
+      {/* 2: Top (+y) */}
+      <mesh position={[0, H, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[PLANE_SIZE, PLANE_SIZE]} />
+      </mesh>
+      {/* 3: Bottom (-y) */}
+      <mesh position={[0, -H, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[PLANE_SIZE, PLANE_SIZE]} />
+      </mesh>
+      {/* 4: Front (+z) */}
+      <mesh position={[0, 0, H]} rotation={[0, 0, 0]}>
+        <planeGeometry args={[PLANE_SIZE, PLANE_SIZE]} />
+      </mesh>
+      {/* 5: Back (-z) */}
+      <mesh position={[0, 0, -H]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[PLANE_SIZE, PLANE_SIZE]} />
+      </mesh>
+    </group>
   );
 });
