@@ -1,9 +1,20 @@
+// src/components/Player/hooks/useMobileCamera.ts
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { mobileControls } from "../../../utils/mobileControls";
 
 const euler = new THREE.Euler(0, 0, 0, "YXZ");
 const PI_2 = Math.PI / 2;
+
+const isUiTarget = (target: EventTarget | null) => {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(".joystick-zone") ||
+    target.closest(".jump-btn") ||
+    target.closest(".pause-btn-mobile") ||
+    target.closest(".hotbar"),
+  );
+};
 
 export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
   const touchId = useRef<number | null>(null);
@@ -21,45 +32,41 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
       lastTouch.current = null;
       mobileControls.isMining = false;
       mobileControls.isBuilding = false;
-      mobileControls.mineCoords = null; // При паузе обнуляем
-      if (holdTimeout.current) clearTimeout(holdTimeout.current);
+      mobileControls.mineCoords = null;
+      if (holdTimeout.current) {
+        clearTimeout(holdTimeout.current);
+        holdTimeout.current = null;
+      }
       return;
     }
 
     const handleTouchStart = (e: TouchEvent) => {
-      const target = e.target as HTMLElement;
-      if (
-        target.closest(".joystick-zone") ||
-        target.closest(".jump-btn") ||
-        target.closest(".pause-btn-mobile") ||
-        target.closest(".hotbar")
-      ) {
-        return;
-      }
-
       if (touchId.current !== null) return;
 
       for (let i = 0; i < e.changedTouches.length; i++) {
         const touch = e.changedTouches[i];
-        if (touch.clientX > window.innerWidth / 2) {
-          touchId.current = touch.identifier;
+        const touchTarget = touch.target ?? e.target;
 
-          startTouch.current = { x: touch.clientX, y: touch.clientY };
-          lastTouch.current = { x: touch.clientX, y: touch.clientY };
-          isSwiping.current = false;
-          touchStartTime.current = performance.now();
+        // Игнорируем только сами кнопки интерфейса, но разрешаем всю остальную площадь экрана (и слева, и справа)
+        if (isUiTarget(touchTarget)) continue;
 
-          // ЗАПОМИНАЕМ КООРДИНАТЫ ПАЛЬЦА ДЛЯ СТРОЙКИ/ДОБЫЧИ
-          mobileControls.mineCoords = { x: touch.clientX, y: touch.clientY };
+        touchId.current = touch.identifier;
+        startTouch.current = { x: touch.clientX, y: touch.clientY };
+        lastTouch.current = { x: touch.clientX, y: touch.clientY };
+        isSwiping.current = false;
+        touchStartTime.current = performance.now();
+        mobileControls.isMining = false;
+        mobileControls.mineCoords = { x: touch.clientX, y: touch.clientY };
 
-          holdTimeout.current = setTimeout(() => {
-            if (!isSwiping.current && touchId.current !== null) {
-              mobileControls.isMining = true;
-            }
-          }, 200);
+        if (holdTimeout.current) clearTimeout(holdTimeout.current);
+        holdTimeout.current = setTimeout(() => {
+          if (!isSwiping.current && touchId.current !== null) {
+            mobileControls.isMining = true;
+            mobileControls.mineReleaseTime = 0;
+          }
+        }, 200);
 
-          break;
-        }
+        break;
       }
     };
 
@@ -69,62 +76,90 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
 
       for (let i = 0; i < e.changedTouches.length; i++) {
         const touch = e.changedTouches[i];
-        if (touch.identifier === touchId.current) {
-          const dxStart = touch.clientX - startTouch.current.x;
-          const dyStart = touch.clientY - startTouch.current.y;
-          const distance = Math.sqrt(dxStart * dxStart + dyStart * dyStart);
+        if (touch.identifier !== touchId.current) continue;
 
-          if (!isSwiping.current && distance > 10) {
-            isSwiping.current = true;
-            if (holdTimeout.current) clearTimeout(holdTimeout.current);
-            mobileControls.isMining = false;
-            // ВАЖНО: Мы больше НЕ обнуляем mineCoords здесь!
-            mobileControls.mineReleaseTime = performance.now();
-          }
+        // Всегда обновляем позицию пальца для луча добычи
+        mobileControls.mineCoords = { x: touch.clientX, y: touch.clientY };
 
-          // ВСЕГДА обновляем координаты, даже при свайпе.
-          // Это позволяет обводке скользить по блокам вслед за пальцем!
-          mobileControls.mineCoords = { x: touch.clientX, y: touch.clientY };
-
-          if (isSwiping.current) {
-            const movementX = touch.clientX - lastTouch.current.x;
-            const movementY = touch.clientY - lastTouch.current.y;
-            const sensitivity = 0.005;
-
-            euler.setFromQuaternion(camera.quaternion);
-            euler.y -= movementX * sensitivity;
-            euler.x -= movementY * sensitivity;
-            euler.x = Math.max(-PI_2, Math.min(PI_2, euler.x));
-            camera.quaternion.setFromEuler(euler);
-
-            lastTouch.current = { x: touch.clientX, y: touch.clientY };
-          }
+        // Если копание уже началось — не прерываем его при движении/ходьбе
+        if (mobileControls.isMining) {
+          lastTouch.current = { x: touch.clientX, y: touch.clientY };
+          break;
         }
+
+        const dxStart = touch.clientX - startTouch.current.x;
+        const dyStart = touch.clientY - startTouch.current.y;
+        const distance = Math.sqrt(dxStart * dxStart + dyStart * dyStart);
+
+        if (!isSwiping.current && distance > 14) {
+          isSwiping.current = true;
+          if (holdTimeout.current) {
+            clearTimeout(holdTimeout.current);
+            holdTimeout.current = null;
+          }
+          mobileControls.isMining = false;
+          mobileControls.mineReleaseTime = performance.now();
+        }
+
+        if (isSwiping.current) {
+          const movementX = touch.clientX - lastTouch.current.x;
+          const movementY = touch.clientY - lastTouch.current.y;
+          const sensitivity = 0.005;
+
+          euler.setFromQuaternion(camera.quaternion);
+          euler.y -= movementX * sensitivity;
+          euler.x -= movementY * sensitivity;
+          euler.x = Math.max(-PI_2, Math.min(PI_2, euler.x));
+          camera.quaternion.setFromEuler(euler);
+
+          lastTouch.current = { x: touch.clientX, y: touch.clientY };
+        }
+        break;
       }
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
       if (touchId.current === null) return;
+
       for (let i = 0; i < e.changedTouches.length; i++) {
         if (e.changedTouches[i].identifier === touchId.current) {
-          if (holdTimeout.current) clearTimeout(holdTimeout.current);
+          if (holdTimeout.current) {
+            clearTimeout(holdTimeout.current);
+            holdTimeout.current = null;
+          }
 
           const touchDuration = performance.now() - touchStartTime.current;
 
           // Короткий тап без свайпа = установка блока
-          if (!isSwiping.current) {
-            if (touchDuration < 200) {
-              mobileControls.isBuilding = true;
-            }
+          if (
+            !isSwiping.current &&
+            !mobileControls.isMining &&
+            touchDuration < 200
+          ) {
+            mobileControls.isBuilding = true;
           }
 
           touchId.current = null;
           mobileControls.isMining = false;
-          // ВАЖНО: Не обнуляем mineCoords! Пусть рамка остается на последнем месте.
           mobileControls.mineReleaseTime = performance.now();
+          break;
         }
       }
     };
+
+    const handleInterrupt = () => {
+      touchId.current = null;
+      mobileControls.isMining = false;
+      mobileControls.isBuilding = false;
+      mobileControls.mineCoords = null;
+      mobileControls.mineReleaseTime = performance.now();
+      if (holdTimeout.current) {
+        clearTimeout(holdTimeout.current);
+        holdTimeout.current = null;
+      }
+    };
+
+    const handleContextMenu = (e: Event) => e.preventDefault();
 
     document.addEventListener("touchstart", handleTouchStart, {
       passive: false,
@@ -134,18 +169,8 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
     document.addEventListener("touchcancel", handleTouchEnd, {
       passive: false,
     });
-
-    const handleInterrupt = () => {
-      touchId.current = null;
-      mobileControls.isMining = false;
-      mobileControls.isBuilding = false;
-      mobileControls.mineCoords = null; // При прерывании обнуляем
-      mobileControls.mineReleaseTime = performance.now();
-      if (holdTimeout.current) clearTimeout(holdTimeout.current);
-    };
-
     window.addEventListener("blur", handleInterrupt);
-    document.addEventListener("contextmenu", (e) => e.preventDefault());
+    document.addEventListener("contextmenu", handleContextMenu);
 
     return () => {
       document.removeEventListener("touchstart", handleTouchStart);
@@ -153,6 +178,7 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
       document.removeEventListener("touchend", handleTouchEnd);
       document.removeEventListener("touchcancel", handleTouchEnd);
       window.removeEventListener("blur", handleInterrupt);
+      document.removeEventListener("contextmenu", handleContextMenu);
     };
   }, [camera, isPaused]);
 }

@@ -60,6 +60,7 @@ export function getBiome(worldX: number, worldZ: number) {
 }
 
 export const BOTTOM_STONE_Y = 2 - 3 - STONE_DEPTH;
+export const BOTTOM_FLOOR_Y = BOTTOM_STONE_Y - 1; // -32: уровень невидимого дна
 
 export function getBlockType(x: number, y: number, z: number): number {
   const surfaceY = getSurfaceHeight(x, z);

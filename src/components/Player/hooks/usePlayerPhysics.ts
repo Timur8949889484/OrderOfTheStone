@@ -1,6 +1,10 @@
 import { useRef, useEffect } from "react";
 import * as THREE from "three";
-import { initTerrainSeed } from "../../../utils/terrain";
+import {
+  initTerrainSeed,
+  BOTTOM_STONE_Y,
+  BOTTOM_FLOOR_Y,
+} from "../../../utils/terrain";
 import { getGlobalBlock } from "../../../store/chunkStore";
 
 import { IS_MOBILE } from "../../../utils/constants";
@@ -8,6 +12,7 @@ import { mobileControls } from "../../../utils/mobileControls";
 
 const BLOCK_SIZE = 1.5;
 const PLAYER_HEIGHT_BLOCKS = 1.8;
+const PLAYER_RADIUS = 0.28;
 
 const getBlockY = (yCoord: number) => Math.floor(yCoord / BLOCK_SIZE) + 1;
 
@@ -45,10 +50,7 @@ export function usePlayerPhysics({
   seed = "default_seed",
 }: UsePlayerPhysicsProps) {
   const velocityY = useRef(0);
-  const lastChunk = useRef({
-    x: Math.floor(posRef.current.x / (chunkSize * BLOCK_SIZE)),
-    z: Math.floor(posRef.current.z / (chunkSize * BLOCK_SIZE)),
-  });
+  const lastChunk = useRef<{ x: number; z: number } | null>(null);
 
   useEffect(() => {
     if (seed) {
@@ -74,8 +76,19 @@ export function usePlayerPhysics({
     blockYIndex: number,
     worldZ: number,
   ) => {
+    // Невидимые стены по краям мира и снизу
+    if (
+      worldX < 0 ||
+      worldX >= mapSize ||
+      worldZ < 0 ||
+      worldZ >= mapSize ||
+      blockYIndex <= BOTTOM_FLOOR_Y
+    ) {
+      return true;
+    }
+
     const bType = getGlobalBlock(worldX, blockYIndex, worldZ);
-    // ИСПРАВЛЕНИЕ: -1 это непрогруженный чанк. Считаем его твердым как камень!
+    // -1 это непрогруженный чанк — считаем его твердым
     if (bType === -1) return true;
 
     return bType !== 0;
@@ -83,9 +96,7 @@ export function usePlayerPhysics({
 
   const fillPlayerGrids = (posX: number, posZ: number) => {
     gridCount = 0;
-    // ИСПРАВЛЕНИЕ: Радиус коллайдера игрока уменьшен до 0.28 (игрок достаточно узкий).
-    // Это снижает вероятность проверки сетки 3x3 и чаще оставляет 2x2 (4 блока вместо 9)
-    const r = 0.28;
+    const r = PLAYER_RADIUS;
     const minX = Math.round((posX - r) / BLOCK_SIZE);
     const maxX = Math.round((posX + r) / BLOCK_SIZE);
     const minZ = Math.round((posZ - r) / BLOCK_SIZE);
@@ -105,14 +116,14 @@ export function usePlayerPhysics({
   const getGroundYAt = (posX: number, posZ: number, playerY: number) => {
     fillPlayerGrids(posX, posZ);
     const startBlockY = getBlockY(playerY + 0.5);
-    let maxGround = -10 * BLOCK_SIZE;
+    // Минимальный пол — верхняя грань невидимого дна (BOTTOM_FLOOR_Y = -32 => -48.0)
+    let maxGround = BOTTOM_FLOOR_Y * BLOCK_SIZE;
 
     for (let i = 0; i < gridCount; i++) {
       const gx = gridXs[i];
       const gz = gridZs[i];
 
-      // Просто сканируем вниз от позиции игрока. Ищем первый твердый блок.
-      for (let y = startBlockY; y >= -10; y--) {
+      for (let y = startBlockY; y >= BOTTOM_STONE_Y; y--) {
         if (isSolidBlockOptimized(gx, y, gz)) {
           const groundY = y * BLOCK_SIZE;
           if (groundY > maxGround) maxGround = groundY;
@@ -134,7 +145,6 @@ export function usePlayerPhysics({
       for (let i = 0; i < gridCount; i++) {
         const gx = gridXs[i];
         const gz = gridZs[i];
-        // Вызываем функцию строго с 3 аргументами!
         if (isSolidBlockOptimized(gx, bY, gz)) {
           return false;
         }
@@ -166,7 +176,6 @@ export function usePlayerPhysics({
     let forward = 0;
     let right = 0;
 
-    // ИСПРАВЛЕНИЕ: Читаем либо джойстик (на мобилках), либо клавиатуру (на ПК)
     if (IS_MOBILE) {
       forward = mobileControls.forward;
       right = mobileControls.right;
@@ -176,11 +185,6 @@ export function usePlayerPhysics({
       if (keys["KeyA"]) right -= 1;
       if (keys["KeyD"]) right += 1;
     }
-
-    if (keys["KeyW"]) forward += 1;
-    if (keys["KeyS"]) forward -= 1;
-    if (keys["KeyA"]) right -= 1;
-    if (keys["KeyD"]) right += 1;
 
     if (forward !== 0 || right !== 0) {
       direction.set(0, 0, 0);
@@ -213,9 +217,9 @@ export function usePlayerPhysics({
       }
     }
 
-    const worldBoundaryRadius = 0.75;
-    const minBoundary = -0.75 + worldBoundaryRadius;
-    const maxBoundary = mapSize * BLOCK_SIZE - 0.75 - worldBoundaryRadius;
+    // Невидимые стены по краям мира (X/Z)
+    const minBoundary = -0.75 + PLAYER_RADIUS;
+    const maxBoundary = mapSize * BLOCK_SIZE - 0.75 - PLAYER_RADIUS;
 
     if (posRef.current.x < minBoundary) posRef.current.x = minBoundary;
     if (posRef.current.x > maxBoundary) posRef.current.x = maxBoundary;
@@ -237,7 +241,6 @@ export function usePlayerPhysics({
       nextY = groundAfterMove;
       nextVelocityY = 0;
 
-      // ИСПРАВЛЕНИЕ: Добавили прыжок с мобилки
       if (keys["Space"] || mobileControls.jump) {
         nextVelocityY = 15;
         nextY += 0.05;
@@ -249,12 +252,15 @@ export function usePlayerPhysics({
       nextVelocityY = 0;
     }
 
+    // Страховка: не даём упасть ниже невидимого дна мира
+    const minWorldY = BOTTOM_FLOOR_Y * BLOCK_SIZE;
+    if (nextY < minWorldY) {
+      nextY = minWorldY;
+      if (nextVelocityY < 0) nextVelocityY = 0;
+    }
+
     velocityY.current = nextVelocityY;
     posRef.current.y = nextY;
-
-    if (posRef.current.y < -25) {
-      window.location.reload();
-    }
 
     const currentChunkX = Math.floor(
       posRef.current.x / (chunkSize * BLOCK_SIZE),
@@ -263,7 +269,9 @@ export function usePlayerPhysics({
       posRef.current.z / (chunkSize * BLOCK_SIZE),
     );
 
-    if (
+    if (!lastChunk.current) {
+      lastChunk.current = { x: currentChunkX, z: currentChunkZ };
+    } else if (
       currentChunkX !== lastChunk.current.x ||
       currentChunkZ !== lastChunk.current.z
     ) {

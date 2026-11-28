@@ -19,7 +19,8 @@ const BLOCK_SIZE = 1.5;
 const H = BLOCK_SIZE / 2;
 const LIGHT_PAD = 12;
 
-const COLOR_SHADOW = { r: 0.72, g: 0.72, b: 0.72 };
+// Линейные цвета для вершинного освещения (в sRGB при выводе это ~10-18% яркости в полной темноте)
+const COLOR_SHADOW = { r: 0.03, g: 0.03, b: 0.035 };
 const COLOR_SUN = { r: 1.0, g: 1.0, b: 1.0 };
 
 const FACES = [
@@ -99,7 +100,7 @@ function ensureBuffers(_w: number, _d: number, total3DCells: number) {
   if (cached3DSize < total3DCells) {
     cached3DSize = total3DCells;
     lightMap = new Uint8Array(total3DCells);
-    queue = new Int32Array(total3DCells * 4);
+    queue = new Int32Array(total3DCells * 8);
     blockTypeMap = new Uint8Array(total3DCells);
   } else {
     lightMap.fill(0);
@@ -204,19 +205,12 @@ self.onmessage = (event: MessageEvent) => {
       ) {
         blockTypeMap[
           get3DIndex(bx - chunkX * chunkSize, by, bz - chunkZ * chunkSize)
-        ] = btype; // btype === 0 (воздух) или >0 (блок)
+        ] = btype;
       }
     }
   }
 
   // 4. РАСЧЕТ ВЫСОТ И СВЕТА
-  const isSolidForLight = (lx: number, ly: number, lz: number) => {
-    if (ly < MIN_Y) return true;
-    if (ly > MAX_Y) return false;
-    const bType = blockTypeMap[get3DIndex(lx, ly, lz)];
-    return bType !== BLOCK_AIR && bType !== BLOCK_OAK_LEAVES;
-  };
-
   let highestSolidY = MIN_Y;
   for (let x = -LIGHT_PAD; x < chunkSize + LIGHT_PAD; x++) {
     for (let z = -LIGHT_PAD; z < chunkSize + LIGHT_PAD; z++) {
@@ -239,9 +233,15 @@ self.onmessage = (event: MessageEvent) => {
       for (let y = MAX_Y; y > lightTopY; y--)
         lightMap[get3DIndex(x, y, z)] = 15;
       for (let y = lightTopY; y >= MIN_Y; y--) {
-        if (isSolidForLight(x, y, z)) sunLevel = 0;
-        lightMap[get3DIndex(x, y, z)] = sunLevel;
-        if (sunLevel === 15) {
+        const idx3d = get3DIndex(x, y, z);
+        const bType = blockTypeMap[idx3d];
+        if (bType === BLOCK_OAK_LEAVES) {
+          if (sunLevel > 10) sunLevel -= 1;
+        } else if (bType !== BLOCK_AIR) {
+          sunLevel = 0;
+        }
+        lightMap[idx3d] = sunLevel;
+        if (sunLevel > 0 && tail + 4 <= queue.length) {
           queue[tail++] = x;
           queue[tail++] = y;
           queue[tail++] = z;
@@ -257,7 +257,7 @@ self.onmessage = (event: MessageEvent) => {
       y = queue[head++],
       z = queue[head++],
       l = queue[head++];
-    if (l <= 1) continue;
+    if (l <= 1 || l < lightMap[get3DIndex(x, y, z)]) continue;
     for (let i = 0; i < 18; i += 3) {
       const nx = x + dirs[i],
         ny = y + dirs[i + 1],
@@ -271,14 +271,18 @@ self.onmessage = (event: MessageEvent) => {
         ny > lightTopY
       )
         continue;
-      if (!isSolidForLight(nx, ny, nz)) {
-        const nIdx = get3DIndex(nx, ny, nz);
-        if (l - 1 > lightMap[nIdx]) {
-          lightMap[nIdx] = l - 1;
-          queue[tail++] = nx;
-          queue[tail++] = ny;
-          queue[tail++] = nz;
-          queue[tail++] = l - 1;
+      const nIdx = get3DIndex(nx, ny, nz);
+      const nType = blockTypeMap[nIdx];
+      if (nType === BLOCK_AIR || nType === BLOCK_OAK_LEAVES) {
+        const nextLight = l - 1;
+        if (nextLight > lightMap[nIdx]) {
+          lightMap[nIdx] = nextLight;
+          if (tail + 4 <= queue.length) {
+            queue[tail++] = nx;
+            queue[tail++] = ny;
+            queue[tail++] = nz;
+            queue[tail++] = nextLight;
+          }
         }
       }
     }
@@ -340,16 +344,6 @@ self.onmessage = (event: MessageEvent) => {
         const posY = (y - 0.5) * BLOCK_SIZE;
         const posZ = (chunkZ * chunkSize + z) * BLOCK_SIZE;
 
-        const maxNeighborLight = Math.max(
-          getLight(x + 1, y, z),
-          getLight(x - 1, y, z),
-          getLight(x, y + 1, z),
-          getLight(x, y - 1, z),
-          getLight(x, y, z + 1),
-          getLight(x, y, z - 1),
-        );
-        const intensity = Math.pow(maxNeighborLight / 15.0, 1.3);
-
         for (let f = 0; f < 6; f++) {
           const face = FACES[f];
           const nx = x + face.dir[0],
@@ -372,6 +366,10 @@ self.onmessage = (event: MessageEvent) => {
           if (shouldDraw) {
             const matIdx = f === 2 ? matTop : f === 3 ? matBottom : matSide;
             const vOffset = buffer.pos.length / 3;
+
+            // Свет берётся конкретно со стороны открытой грани
+            const faceLight = getLight(nx, ny, nz);
+            const intensity = Math.pow(faceLight / 15.0, 1.2);
 
             let r =
               (COLOR_SHADOW.r + (COLOR_SUN.r - COLOR_SHADOW.r) * intensity) *

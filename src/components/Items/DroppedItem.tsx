@@ -7,11 +7,14 @@ import { getGlobalBlock } from "../../store/chunkStore";
 import { blockStore } from "../../store/blockStore";
 import { inventoryStore } from "../../store/inventoryStore";
 import type { WorldItem } from "./types";
+import { MAP_SIZE } from "../../utils/constants";
+import { BOTTOM_FLOOR_Y } from "../../utils/terrain";
 
 const BLOCK_SIZE = 1.5;
 const HOVER_HEIGHT = 0.35;
 const MAGNET_RADIUS = 3.5;
 const PICKUP_RADIUS = 0.8;
+const ITEM_DESPAWN_SECONDS = 30; // <-- Время жизни предмета на земле в секундах
 
 interface DroppedItemProps {
   item: WorldItem;
@@ -24,6 +27,16 @@ const checkSolid = (wx: number, wy: number, wz: number) => {
   const gx = Math.round(wx / BLOCK_SIZE);
   const gy = Math.round(wy / BLOCK_SIZE + 0.5);
   const gz = Math.round(wz / BLOCK_SIZE);
+
+  if (
+    gx < 0 ||
+    gx >= MAP_SIZE ||
+    gz < 0 ||
+    gz >= MAP_SIZE ||
+    gy <= BOTTOM_FLOOR_Y
+  ) {
+    return true;
+  }
 
   const b = getGlobalBlock(gx, gy, gz);
   return b !== 0 && !blockStore.isBlockBroken(gx, gy, gz);
@@ -41,6 +54,7 @@ export function DroppedItem({
     [item.blockType],
   );
   const physics = useRef({ ...item });
+  const ageRef = useRef(0);
   const tempVec = useMemo(() => new THREE.Vector3(), []);
 
   useFrame((_, delta) => {
@@ -51,11 +65,15 @@ export function DroppedItem({
 
     const current = physics.current;
     const dt = Math.min(delta, 0.05);
-    const now = performance.now();
+    ageRef.current += dt;
 
-    const canBePickedUp = now - current.spawnTime > 500;
+    if (ageRef.current >= ITEM_DESPAWN_SECONDS) {
+      onDespawn(item.id);
+      return;
+    }
 
-    // Вращение (когда летит к игроку - крутится в 3 раза быстрее для эффекта!)
+    const canBePickedUp = ageRef.current > 0.5;
+
     const isMagnetizedNow =
       canBePickedUp &&
       Math.pow(playerPosRef.current.x - current.x, 2) +
@@ -68,7 +86,6 @@ export function DroppedItem({
     let isMagnetized = false;
 
     if (canBePickedUp) {
-      // ИСПРАВЛЕНИЕ 1: Притягиваем к ГРУДИ игрока (y + 1.2), чтобы предмет взмывал вверх!
       const playerY = playerPosRef.current.y + 1.2;
 
       const dx = playerPosRef.current.x - current.x;
@@ -100,12 +117,10 @@ export function DroppedItem({
         current.vy += tempVec.y;
         current.vz += tempVec.z;
 
-        // ИСПРАВЛЕНИЕ 2: Защита от вжимания в пол!
-        // Если предмет летит к игроку, не позволяем ему лететь вниз сквозь землю.
         if (current.vy < 0) {
           const bottomY = current.y + current.vy * dt - 0.175;
           if (checkSolid(current.x, bottomY, current.z)) {
-            current.vy = 0; // Скользим по полу, но не проваливаемся
+            current.vy = 0;
           }
         }
 
@@ -157,7 +172,7 @@ export function DroppedItem({
         }
       }
 
-      if (current.y < -40) {
+      if (current.y < -65) {
         onDespawn(item.id);
         return;
       }
@@ -172,15 +187,10 @@ export function DroppedItem({
       current.z += current.vz * dt;
     }
 
-    if (now - current.spawnTime > 300000) {
-      onDespawn(item.id);
-      return;
-    }
-
-    // Если предмет втянут в магнит, отключаем парение синусоидой
-    const elapsed = (now - current.spawnTime) / 1000;
     const bobOffset =
-      current.isGrounded && !isMagnetized ? Math.sin(elapsed * 3.5) * 0.08 : 0;
+      current.isGrounded && !isMagnetized
+        ? Math.sin(ageRef.current * 3.5) * 0.08
+        : 0;
 
     mesh.position.set(current.x, current.y + bobOffset, current.z);
     mesh.rotation.y = current.rotationY;

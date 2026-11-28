@@ -4,18 +4,22 @@ import * as THREE from "three";
 import { crackMaterials } from "../../../utils/materials";
 import { getGlobalBlock } from "../../../store/chunkStore";
 import { inventoryStore } from "../../../store/inventoryStore";
-import { IS_MOBILE } from "../../../utils/constants";
+import { IS_MOBILE, MAP_SIZE } from "../../../utils/constants";
 import { mobileControls } from "../../../utils/mobileControls";
+import { BOTTOM_STONE_Y, BOTTOM_FLOOR_Y } from "../../../utils/terrain";
 
 const BLOCK_SIZE = 1.5;
 const MAX_MINING_DISTANCE = 7.5;
+const MAX_BUILD_Y = 128;
 const tempVisualTarget = new THREE.Vector3();
+const tempRaycaster = new THREE.Raycaster();
+const tempNdc = new THREE.Vector2();
 
 interface UsePlayerMiningProps {
   camera: THREE.Camera;
-  isMiningRef: React.MutableRefObject<boolean>; // Добавили Ref в название
-  isBuildingRef: React.MutableRefObject<boolean>; // Добавили Ref в название
-  mineReleaseTimeRef: React.MutableRefObject<number>; // Добавили Ref в название
+  isMiningRef: React.MutableRefObject<boolean>;
+  isBuildingRef: React.MutableRefObject<boolean>;
+  mineReleaseTimeRef: React.MutableRefObject<number>;
   onBlockBreak?: (x: number, y: number, z: number, blockType?: number) => void;
   onBlockPlace?: (x: number, y: number, z: number, blockType: number) => void;
   onMiningHit?: (x: number, y: number, z: number, blockType?: number) => void;
@@ -72,11 +76,37 @@ export function usePlayerMining({
     for (let i = 0; i < 20; i++) {
       if (hitDistance > maxDist) break;
 
+      // Не позволяем взаимодействовать с блоками за невидимыми стенами по X/Z
+      if (x < 0 || x >= MAP_SIZE || z < 0 || z >= MAP_SIZE) {
+        return null;
+      }
+
+      // Луч упёрся в невидимое дно мира (y = -32): его нельзя сломать, но на него можно ставить блоки
+      if (y <= BOTTOM_FLOOR_Y) {
+        return {
+          x,
+          y,
+          z,
+          normal,
+          distance: hitDistance,
+          blockType: 0,
+          isUnbreakable: true,
+        };
+      }
+
       const bType = getGlobalBlock(x, y, z);
       const isRecentlyBroken = recentlyBrokenRef.current.has(`${x},${y},${z}`);
 
       if (bType > 0 && !isRecentlyBroken) {
-        return { x, y, z, normal, distance: hitDistance, blockType: bType };
+        return {
+          x,
+          y,
+          z,
+          normal,
+          distance: hitDistance,
+          blockType: bType,
+          isUnbreakable: false,
+        };
       }
 
       if (tMaxX < tMaxY && tMaxX < tMaxZ) {
@@ -105,7 +135,7 @@ export function usePlayerMining({
     crackGroupRef: RefObject<THREE.Group>,
   ) => {
     const rayDir = new THREE.Vector3();
-    let shouldCastRay = true; // Флаг, пускать ли вообще луч
+    let shouldCastRay = true;
 
     const isMiningNow = IS_MOBILE
       ? mobileControls.isMining
@@ -117,28 +147,24 @@ export function usePlayerMining({
       ? mobileControls.mineReleaseTime
       : mineReleaseTimeRef.current;
 
-    // ===== УМНЫЙ РЕЙКАСТ =====
     if (IS_MOBILE) {
       if (mobileControls.mineCoords) {
-        // Если есть позиция пальца, пускаем луч оттуда!
-        const ndcX = (mobileControls.mineCoords.x / window.innerWidth) * 2 - 1;
-        const ndcY =
-          -(mobileControls.mineCoords.y / window.innerHeight) * 2 + 1;
-        const raycaster = new THREE.Raycaster();
-        raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-        rayDir.copy(raycaster.ray.direction);
+        tempNdc.set(
+          (mobileControls.mineCoords.x / window.innerWidth) * 2 - 1,
+          -(mobileControls.mineCoords.y / window.innerHeight) * 2 + 1,
+        );
+        camera.updateMatrixWorld();
+        tempRaycaster.setFromCamera(tempNdc, camera);
+        rayDir.copy(tempRaycaster.ray.direction);
       } else {
-        // Если палец еще ни разу не коснулся экрана - не показываем выделение
         shouldCastRay = false;
       }
     } else {
-      // На ПК всегда пускаем луч из центра экрана (куда смотрит камера)
       camera.getWorldDirection(rayDir);
     }
 
     rayDir.normalize();
 
-    // Пускаем луч только если нужно (чтобы скрыть рамку в начале игры на мобилке)
     const hit = shouldCastRay
       ? getVoxelHit(camera.position, rayDir, MAX_MINING_DISTANCE)
       : null;
@@ -150,15 +176,10 @@ export function usePlayerMining({
         hit.z * BLOCK_SIZE,
       );
 
-      // --- ОБВОДКА (ЧЕРНАЯ РАМКА) ---
-      // Рамка будет следовать за пальцем во время стройки/добычи,
-      // а когда палец отпущен — вернется в центр экрана к прицелу.
       if (outlineMeshRef?.current) {
         outlineMeshRef.current.visible = true;
         outlineMeshRef.current.position.copy(tempVisualTarget);
       }
-
-      // ... дальше код остается без изменений (логика стройки и добычи)
 
       if (isBuildingNow) {
         if (IS_MOBILE) mobileControls.isBuilding = false;
@@ -168,82 +189,87 @@ export function usePlayerMining({
         const placeY = hit.y + hit.normal.y;
         const placeZ = hit.z + hit.normal.z;
 
-        const pX = posRef.current.x,
-          pY = posRef.current.y,
-          pZ = posRef.current.z;
-        const pxMin = pX - 0.28,
-          pxMax = pX + 0.28;
-        const pyMin = pY,
-          pyMax = pY + 2.7;
-        const pzMin = pZ - 0.28,
-          pzMax = pZ + 0.28;
+        const canPlaceInsideWorld =
+          placeX >= 0 &&
+          placeX < MAP_SIZE &&
+          placeZ >= 0 &&
+          placeZ < MAP_SIZE &&
+          placeY >= BOTTOM_STONE_Y &&
+          placeY <= MAX_BUILD_Y;
 
-        const bx = placeX * BLOCK_SIZE,
-          by = (placeY - 0.5) * BLOCK_SIZE,
-          bz = placeZ * BLOCK_SIZE;
-        const bxMin = bx - 0.75,
-          bxMax = bx + 0.75;
-        const byMin = by - 0.75,
-          byMax = by + 0.75;
-        const bzMin = bz - 0.75,
-          bzMax = bz + 0.75;
+        if (canPlaceInsideWorld) {
+          const pX = posRef.current.x,
+            pY = posRef.current.y,
+            pZ = posRef.current.z;
+          const pxMin = pX - 0.28,
+            pxMax = pX + 0.28;
+          const pyMin = pY,
+            pyMax = pY + 2.7;
+          const pzMin = pZ - 0.28,
+            pzMax = pZ + 0.28;
 
-        const isIntersecting =
-          pxMin < bxMax &&
-          pxMax > bxMin &&
-          pyMin < byMax &&
-          pyMax > byMin &&
-          pzMin < bzMax &&
-          pzMax > bzMin;
+          const bx = placeX * BLOCK_SIZE,
+            by = (placeY - 0.5) * BLOCK_SIZE,
+            bz = placeZ * BLOCK_SIZE;
+          const bxMin = bx - 0.75,
+            bxMax = bx + 0.75;
+          const byMin = by - 0.75,
+            byMax = by + 0.75;
+          const bzMin = bz - 0.75,
+            bzMax = bz + 0.75;
 
-        if (!isIntersecting) {
-          const activeItem = inventoryStore.getActiveItem();
-          if (activeItem && activeItem.count > 0 && onBlockPlace) {
-            onBlockPlace(placeX, placeY, placeZ, activeItem.blockType);
-            inventoryStore.consumeActiveItem();
+          const isIntersecting =
+            pxMin < bxMax &&
+            pxMax > bxMin &&
+            pyMin < byMax &&
+            pyMax > byMin &&
+            pzMin < bzMax &&
+            pzMax > bzMin;
 
-            window.dispatchEvent(
-              new CustomEvent("spawn-mining-particles", {
-                detail: {
-                  x: placeX,
-                  y: placeY,
-                  z: placeZ,
-                  blockType: activeItem.blockType,
-                },
-              }),
-            );
+          if (!isIntersecting) {
+            const activeItem = inventoryStore.getActiveItem();
+            if (activeItem && activeItem.count > 0 && onBlockPlace) {
+              onBlockPlace(placeX, placeY, placeZ, activeItem.blockType);
+              inventoryStore.consumeActiveItem();
+            }
           }
         }
       }
 
       if (isMiningNow) {
-        if (
-          !mineTarget.current ||
-          !mineTarget.current.equals(tempVisualTarget)
-        ) {
-          mineTarget.current = tempVisualTarget.clone();
-          mineProgress.current = 0;
-          particleTimer.current = 0;
-        }
-
-        mineProgress.current += dt;
-        particleTimer.current += dt;
-
-        if (particleTimer.current >= 0.15) {
-          if (onMiningHit) onMiningHit(hit.x, hit.y, hit.z, hit.blockType);
-          particleTimer.current = 0;
-        }
-
-        if (mineProgress.current >= 1) {
-          const key = `${hit.x},${hit.y},${hit.z}`;
-          recentlyBrokenRef.current.add(key);
-          setTimeout(() => recentlyBrokenRef.current.delete(key), 600);
-
-          if (onBlockBreak) onBlockBreak(hit.x, hit.y, hit.z, hit.blockType);
-
-          mineProgress.current = 0;
-          particleTimer.current = 0;
+        if (hit.isUnbreakable) {
           mineTarget.current = null;
+          mineProgress.current = 0;
+          particleTimer.current = 0;
+        } else {
+          if (
+            !mineTarget.current ||
+            !mineTarget.current.equals(tempVisualTarget)
+          ) {
+            mineTarget.current = tempVisualTarget.clone();
+            mineProgress.current = 0;
+            particleTimer.current = 0;
+          }
+
+          mineProgress.current += dt;
+          particleTimer.current += dt;
+
+          if (particleTimer.current >= 0.15) {
+            if (onMiningHit) onMiningHit(hit.x, hit.y, hit.z, hit.blockType);
+            particleTimer.current = 0;
+          }
+
+          if (mineProgress.current >= 1) {
+            const key = `${hit.x},${hit.y},${hit.z}`;
+            recentlyBrokenRef.current.add(key);
+            setTimeout(() => recentlyBrokenRef.current.delete(key), 600);
+
+            if (onBlockBreak) onBlockBreak(hit.x, hit.y, hit.z, hit.blockType);
+
+            mineProgress.current = 0;
+            particleTimer.current = 0;
+            mineTarget.current = null;
+          }
         }
       }
     } else {
@@ -269,7 +295,12 @@ export function usePlayerMining({
     }
 
     if (crackGroupRef.current) {
-      if (mineProgress.current > 0 && mineTarget.current && hit) {
+      if (
+        mineProgress.current > 0 &&
+        mineTarget.current &&
+        hit &&
+        !hit.isUnbreakable
+      ) {
         crackGroupRef.current.visible = true;
         crackGroupRef.current.position.copy(mineTarget.current);
 

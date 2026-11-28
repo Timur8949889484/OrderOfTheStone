@@ -139,8 +139,8 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
   const starMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const starsInitialized = useRef(false);
 
-  const DAY_MINUTES = 10;
-  const NIGHT_MINUTES = 1;
+  const DAY_MINUTES = 3;
+  const NIGHT_MINUTES = 2;
   const DAY_DURATION = DAY_MINUTES * 60;
   const NIGHT_DURATION = NIGHT_MINUTES * 60;
   const CYCLE_DURATION = DAY_DURATION + NIGHT_DURATION;
