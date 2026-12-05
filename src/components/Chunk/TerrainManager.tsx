@@ -1,13 +1,13 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { atlasMaterial } from "../../utils/materials";
+import { atlasMaterial, waterMaterial } from "../../utils/materials";
 import {
   requestChunkData,
   removeChunkListener,
 } from "../../utils/chunkWorkerManager";
 import { blockStore } from "../../store/blockStore";
 import { chunkDataStore } from "../../store/chunkStore";
-import { CHUNK_SIZE, RENDER_DISTANCE } from "../../utils/constants";
+import { BLOCK_SIZE, CHUNK_SIZE, RENDER_DISTANCE } from "../../utils/constants";
 
 interface TerrainManagerProps {
   seed?: string;
@@ -24,7 +24,9 @@ interface ChunkWorkerData {
     uv: ArrayBuffer;
     col: ArrayBuffer;
     ind: ArrayBuffer;
+    light?: ArrayBuffer;
   };
+  waterGeometry?: ChunkWorkerData["geometry"];
 }
 
 export const TerrainManager = React.memo(
@@ -33,7 +35,6 @@ export const TerrainManager = React.memo(
     const activeChunks = useRef(new Map<string, THREE.Group>());
     const queuedChunks = useRef(new Set<string>());
 
-    // МЕНЯЕМ data: any НА data: ChunkWorkerData
     const handleChunkData = (
       chunkX: number,
       chunkZ: number,
@@ -47,6 +48,7 @@ export const TerrainManager = React.memo(
       }
 
       let chunkGroup = activeChunks.current.get(key);
+
       if (!chunkGroup) {
         chunkGroup = new THREE.Group();
         chunkGroup.name = `chunk_${key}`;
@@ -59,17 +61,20 @@ export const TerrainManager = React.memo(
         });
         chunkGroup.clear();
       }
+      const hasOpaque = Boolean(
+        data.geometry && data.geometry.pos.byteLength > 0,
+      );
+      const hasWater = Boolean(
+        data.waterGeometry && data.waterGeometry.pos.byteLength > 0,
+      );
 
-      // БОЛЬШЕ НЕТ ЦИКЛА forEach! Воркер присылает один готовый буфер под Атлас.
-      const bufferData = data.geometry;
-      if (!bufferData || bufferData.pos.byteLength === 0) {
+      if (!hasOpaque && !hasWater) {
         window.dispatchEvent(
           new CustomEvent("chunk-loaded", { detail: { x: chunkX, z: chunkZ } }),
         );
         return;
       }
 
-      const BLOCK_SIZE = 1.5;
       const minX = chunkX * CHUNK_SIZE * BLOCK_SIZE;
       const minZ = chunkZ * CHUNK_SIZE * BLOCK_SIZE;
       const maxX = (chunkX + 1) * CHUNK_SIZE * BLOCK_SIZE;
@@ -77,43 +82,59 @@ export const TerrainManager = React.memo(
       const minY = -32 * BLOCK_SIZE;
       const maxY = 129 * BLOCK_SIZE;
 
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute(
-        "position",
-        new THREE.BufferAttribute(new Float32Array(bufferData.pos), 3),
-      );
-      geo.setAttribute(
-        "normal",
-        new THREE.BufferAttribute(new Float32Array(bufferData.norm), 3),
-      );
-      geo.setAttribute(
-        "uv",
-        new THREE.BufferAttribute(new Float32Array(bufferData.uv), 2),
-      );
-      geo.setAttribute(
-        "color",
-        new THREE.BufferAttribute(new Float32Array(bufferData.col), 3),
-      );
+      const buildMesh = (
+        bufferData: NonNullable<ChunkWorkerData["geometry"]>,
+        material: THREE.Material,
+        renderOrder = 0,
+      ) => {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute(
+          "position",
+          new THREE.BufferAttribute(new Float32Array(bufferData.pos), 3),
+        );
+        geo.setAttribute(
+          "normal",
+          new THREE.BufferAttribute(new Float32Array(bufferData.norm), 3),
+        );
+        geo.setAttribute(
+          "uv",
+          new THREE.BufferAttribute(new Float32Array(bufferData.uv), 2),
+        );
+        geo.setAttribute(
+          "color",
+          new THREE.BufferAttribute(new Float32Array(bufferData.col), 3),
+        );
+        if (bufferData.light) {
+          geo.setAttribute(
+            "aLight",
+            new THREE.BufferAttribute(new Float32Array(bufferData.light), 2),
+          );
+        }
+        geo.setIndex(
+          new THREE.BufferAttribute(new Uint32Array(bufferData.ind), 1),
+        );
 
-      // Используем Uint32Array, чтобы гигантские деревья не ломали геометрию
-      geo.setIndex(
-        new THREE.BufferAttribute(new Uint32Array(bufferData.ind), 1),
-      );
+        geo.boundingBox = new THREE.Box3(
+          new THREE.Vector3(minX, minY, minZ),
+          new THREE.Vector3(maxX, maxY, maxZ),
+        );
+        geo.boundingSphere = new THREE.Sphere();
+        geo.boundingBox.getBoundingSphere(geo.boundingSphere);
 
-      geo.boundingBox = new THREE.Box3(
-        new THREE.Vector3(minX, minY, minZ),
-        new THREE.Vector3(maxX, maxY, maxZ),
-      );
-      geo.boundingSphere = new THREE.Sphere();
-      geo.boundingBox.getBoundingSphere(geo.boundingSphere);
+        const mesh = new THREE.Mesh(geo, material);
+        mesh.frustumCulled = true;
+        mesh.matrixAutoUpdate = false;
+        mesh.renderOrder = renderOrder;
+        mesh.updateMatrix();
+        chunkGroup.add(mesh);
+      };
 
-      // ВСЕГО 1 MESH НА ВЕСЬ ЧАНК!
-      const mesh = new THREE.Mesh(geo, atlasMaterial);
-      mesh.frustumCulled = true;
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrix();
-
-      chunkGroup.add(mesh);
+      if (hasOpaque && data.geometry) {
+        buildMesh(data.geometry, atlasMaterial, 0);
+      }
+      if (hasWater && data.waterGeometry) {
+        buildMesh(data.waterGeometry, waterMaterial, 1);
+      }
 
       window.dispatchEvent(
         new CustomEvent("chunk-loaded", { detail: { x: chunkX, z: chunkZ } }),
@@ -146,10 +167,16 @@ export const TerrainManager = React.memo(
               (child as THREE.Mesh).geometry.dispose();
           });
           activeChunks.current.delete(key);
-          removeChunkListener(
-            parseInt(key.split(",")[0]),
-            parseInt(key.split(",")[1]),
-          );
+          chunkDataStore.delete(key);
+
+          const [cx, cz] = key.split(",").map(Number);
+          removeChunkListener(cx, cz);
+        }
+      }
+
+      for (const key of queuedChunks.current) {
+        if (!requiredChunks.has(key)) {
+          queuedChunks.current.delete(key);
         }
       }
 
@@ -170,7 +197,8 @@ export const TerrainManager = React.memo(
       const interval = setInterval(() => {
         if (queuedChunks.current.size === 0) return;
 
-        const batch = Array.from(queuedChunks.current).slice(0, 15);
+        const batchSize = queuedChunks.current.size > 40 ? 35 : 15;
+        const batch = Array.from(queuedChunks.current).slice(0, batchSize);
         batch.forEach((key) => {
           queuedChunks.current.delete(key);
           const [cx, cz] = key.split(",").map(Number);
@@ -181,6 +209,7 @@ export const TerrainManager = React.memo(
             seed,
             blockStore.getBlocksBuffer(),
             (data) => handleChunkData(cx, cz, data),
+            "normal",
           );
         });
       }, 50);
@@ -189,11 +218,14 @@ export const TerrainManager = React.memo(
     }, [isGenerating, seed]);
 
     useEffect(() => {
-      const unsubscribe = blockStore.subscribe((bx, _by, bz) => {
-        const MIN_X = bx - 2;
-        const MAX_X = bx + 2;
-        const MIN_Z = bz - 2;
-        const MAX_Z = bz + 2;
+      const unsubscribe = blockStore.subscribe((bx, _by, bz, isLightUpdate) => {
+        const radius = isLightUpdate ? 12 : 2;
+        const MIN_X = bx - radius;
+        const MAX_X = bx + radius;
+        const MIN_Z = bz - radius;
+        const MAX_Z = bz + radius;
+
+        const targets: { cx: number; cz: number; distSq: number }[] = [];
 
         for (const [key] of activeChunks.current.entries()) {
           const [cx, cz] = key.split(",").map(Number);
@@ -208,26 +240,36 @@ export const TerrainManager = React.memo(
             MAX_Z >= cMinZ &&
             MIN_Z <= cMaxZ
           ) {
-            requestChunkData(
+            const centerX = cx * CHUNK_SIZE + CHUNK_SIZE / 2;
+            const centerZ = cz * CHUNK_SIZE + CHUNK_SIZE / 2;
+            targets.push({
               cx,
               cz,
-              CHUNK_SIZE,
-              seed,
-              blockStore.getBlocksBuffer(),
-              (data) => handleChunkData(cx, cz, data),
-            );
+              distSq: (centerX - bx) ** 2 + (centerZ - bz) ** 2,
+            });
           }
+        }
+
+        targets.sort((a, b) => a.distSq - b.distSq);
+
+        for (const { cx, cz } of targets) {
+          requestChunkData(
+            cx,
+            cz,
+            CHUNK_SIZE,
+            seed,
+            blockStore.getBlocksBuffer(),
+            (data) => handleChunkData(cx, cz, data),
+            "high",
+          );
         }
       });
 
       return () => {
-        unsubscribe(); // Твой фикс для TypeScript
+        unsubscribe();
       };
     }, [seed]);
 
-    // В файле src/components/Chunk/TerrainManager.tsx (в самом низу компонента, перед return)
-
-    // ИСПРАВЛЕНИЕ: Очищаем старые чанки при выходе в меню (когда isGenerating становится false)
     useEffect(() => {
       if (!isGenerating) {
         activeChunks.current.forEach((group, key) => {
@@ -238,21 +280,17 @@ export const TerrainManager = React.memo(
             (child as THREE.Mesh).geometry?.dispose(),
           );
 
-          // Удаляем слушатели, чтобы старые ответы воркера не ломали новую загрузку
           const [cx, cz] = key.split(",").map(Number);
           removeChunkListener(cx, cz);
         });
 
         activeChunks.current.clear();
         queuedChunks.current.clear();
-        chunkDataStore.clear(); // Очищаем кэш невидимых блоков (коллизий)
+        chunkDataStore.clear();
       }
     }, [isGenerating]);
 
-    // Оставляем очистку при полном размонтировании (на всякий случай)
     useEffect(() => {
-      // Сохраняем ссылки в локальные переменные, чтобы ESLint не ругался
-      // на возможное изменение .current к моменту очистки
       const currentActiveChunks = activeChunks.current;
       const currentQueuedChunks = queuedChunks.current;
 

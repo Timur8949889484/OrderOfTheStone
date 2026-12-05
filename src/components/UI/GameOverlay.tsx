@@ -1,8 +1,10 @@
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { IS_MOBILE } from "../../utils/constants";
 import { mobileControls } from "../../utils/mobileControls";
 import { Hotbar } from "./Hotbar/Hotbar";
+import { HealthBar } from "./HealthBar/HealthBar";
+import { useHealth } from "../../hooks/useHealth";
 
 interface GameOverlayProps {
   showFPS: boolean;
@@ -10,7 +12,10 @@ interface GameOverlayProps {
   isPaused: boolean;
   isGameStarted: boolean;
   isMenuVisible: boolean;
+  isInventoryOpen: boolean;
   onOpenMenu: () => void;
+  onOpenInventory: () => void;
+  isPointerLocked?: boolean;
 }
 
 export const GameOverlay = ({
@@ -19,13 +24,48 @@ export const GameOverlay = ({
   isPaused,
   isGameStarted,
   isMenuVisible,
+  isInventoryOpen,
+  isPointerLocked,
   onOpenMenu,
+  onOpenInventory,
 }: GameOverlayProps) => {
-  const isPlaying = !isPaused && isGameStarted && !isMenuVisible;
-
   const knobRef = useRef<HTMLDivElement>(null);
   const joystickCenter = useRef({ x: 0, y: 0 });
   const touchId = useRef<number | null>(null);
+  const [isUnderwater, setIsUnderwater] = useState(false);
+
+  const { lastDamageTime, isDead } = useHealth();
+  const damageOverlayRef = useRef<HTMLDivElement>(null);
+
+  const isPlaying = !isPaused && !isDead && isGameStarted && !isMenuVisible;
+
+  useEffect(() => {
+    const el = damageOverlayRef.current;
+    if (!el || lastDamageTime === 0) return;
+
+    el.classList.remove("active");
+    void el.offsetWidth;
+    el.classList.add("active");
+
+    const timer = setTimeout(() => {
+      el.classList.remove("active");
+    }, 320);
+
+    return () => clearTimeout(timer);
+  }, [lastDamageTime]);
+
+  useEffect(() => {
+    const handleUnderwaterChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ underwater: boolean }>).detail;
+      setIsUnderwater(Boolean(detail?.underwater));
+    };
+    window.addEventListener("player-underwater-change", handleUnderwaterChange);
+    return () =>
+      window.removeEventListener(
+        "player-underwater-change",
+        handleUnderwaterChange,
+      );
+  }, []);
 
   useEffect(() => {
     const handleGlobalTouchEnd = (e: TouchEvent) => {
@@ -122,16 +162,36 @@ export const GameOverlay = ({
 
   return (
     <>
+      {isPlaying && isUnderwater && <div className="underwater-overlay" />}
       {showFPS && (
         <div ref={fpsTextRef} className="fps-counter">
           FPS: ...
         </div>
       )}
 
-      {isGameStarted && !isMenuVisible && <Hotbar />}
+      {isGameStarted && !isMenuVisible && (
+        <div ref={damageOverlayRef} className="damage-overlay" />
+      )}
 
-      {/* ИСПРАВЛЕНИЕ: Прицел теперь виден всегда, даже на мобилках! */}
+      {isGameStarted && !isMenuVisible && !isInventoryOpen && !isDead && (
+        <>
+          <HealthBar />
+          <Hotbar onOpenInventory={onOpenInventory} />
+        </>
+      )}
+
       {isPlaying && !IS_MOBILE && <div className="crosshair"></div>}
+
+      {!IS_MOBILE &&
+        isGameStarted &&
+        !isMenuVisible &&
+        !isPaused &&
+        !isInventoryOpen &&
+        !isPointerLocked && (
+          <div className="pointer-lock-hint">
+            Кликните по экрану, чтобы вернуть прицел
+          </div>
+        )}
 
       {isPlaying && IS_MOBILE && (
         <div className="mobile-controls">
@@ -152,6 +212,16 @@ export const GameOverlay = ({
             onTouchCancel={() => (mobileControls.jump = false)}
           >
             ▲
+          </div>
+
+          <div
+            className="drop-btn-mobile"
+            onTouchStart={(e) => {
+              e.stopPropagation();
+              window.dispatchEvent(new CustomEvent("player-drop-active"));
+            }}
+          >
+            ⤵
           </div>
 
           <div

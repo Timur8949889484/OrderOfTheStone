@@ -1,20 +1,33 @@
-// src/components/Items/DroppedItem.tsx
-import { useRef, useMemo } from "react";
+import { useRef, useMemo, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { getDroppedItemMaterials } from "../../utils/materials";
+import {
+  getDroppedItemMaterials,
+  getDroppedItemGeometry,
+} from "../../utils/materials";
 import { getGlobalBlock } from "../../store/chunkStore";
 import { blockStore } from "../../store/blockStore";
 import { inventoryStore } from "../../store/inventoryStore";
 import type { WorldItem } from "./types";
-import { MAP_SIZE } from "../../utils/constants";
+import {
+  BLOCK_SIZE,
+  MAP_SIZE,
+  BLOCK_AIR,
+  BLOCK_WATER,
+  BLOCK_WATER_FLOW_1,
+  BLOCK_WATER_FLOW_7,
+  BLOCK_WATER_FALL,
+  isTorchBlock,
+  isWaterBlock,
+  getWaterSurfaceRatio,
+} from "../../utils/constants";
 import { BOTTOM_FLOOR_Y } from "../../utils/terrain";
+import { soundManager } from "../../utils/soundManager";
 
-const BLOCK_SIZE = 1.5;
 const HOVER_HEIGHT = 0.35;
 const MAGNET_RADIUS = 3.5;
 const PICKUP_RADIUS = 0.8;
-const ITEM_DESPAWN_SECONDS = 30; // <-- Время жизни предмета на земле в секундах
+const ITEM_DESPAWN_SECONDS = 30;
 
 interface DroppedItemProps {
   item: WorldItem;
@@ -25,7 +38,7 @@ interface DroppedItemProps {
 
 const checkSolid = (wx: number, wy: number, wz: number) => {
   const gx = Math.round(wx / BLOCK_SIZE);
-  const gy = Math.round(wy / BLOCK_SIZE + 0.5);
+  const gy = Math.floor(wy / BLOCK_SIZE) + 1;
   const gz = Math.round(wz / BLOCK_SIZE);
 
   if (
@@ -39,7 +52,98 @@ const checkSolid = (wx: number, wy: number, wz: number) => {
   }
 
   const b = getGlobalBlock(gx, gy, gz);
-  return b !== 0 && !blockStore.isBlockBroken(gx, gy, gz);
+  return (
+    b !== 0 &&
+    !isTorchBlock(b) &&
+    !isWaterBlock(b) &&
+    !blockStore.isBlockBroken(gx, gy, gz)
+  );
+};
+
+const getWaterCell = (wx: number, wy: number, wz: number) => {
+  const gx = Math.round(wx / BLOCK_SIZE);
+  const gy = Math.floor(wy / BLOCK_SIZE) + 1;
+  const gz = Math.round(wz / BLOCK_SIZE);
+  const b = getGlobalBlock(gx, gy, gz);
+  return { gx, gy, gz, blockType: b };
+};
+
+const HORIZONTAL_DIRS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
+
+const getWaterFlowDirection = (
+  gx: number,
+  gy: number,
+  gz: number,
+  blockType: number,
+) => {
+  let fx = 0;
+  let fz = 0;
+
+  if (blockType === BLOCK_WATER) {
+    for (const [dx, dz] of HORIZONTAL_DIRS) {
+      const nb = getGlobalBlock(gx + dx, gy, gz + dz);
+      if (
+        (nb >= BLOCK_WATER_FLOW_1 && nb <= BLOCK_WATER_FLOW_7) ||
+        nb === BLOCK_WATER_FALL
+      ) {
+        fx += dx;
+        fz += dz;
+      }
+    }
+  } else if (blockType === BLOCK_WATER_FALL) {
+    for (const [dx, dz] of HORIZONTAL_DIRS) {
+      const nb = getGlobalBlock(gx + dx, gy, gz + dz);
+      if (nb >= BLOCK_WATER_FLOW_1 && nb <= BLOCK_WATER_FLOW_7) {
+        fx += dx;
+        fz += dz;
+      } else if (nb === BLOCK_AIR) {
+        fx += dx * 0.5;
+        fz += dz * 0.5;
+      }
+    }
+  } else if (
+    blockType >= BLOCK_WATER_FLOW_1 &&
+    blockType <= BLOCK_WATER_FLOW_7
+  ) {
+    const myLevel = blockType - BLOCK_WATER;
+    for (const [dx, dz] of HORIZONTAL_DIRS) {
+      const nb = getGlobalBlock(gx + dx, gy, gz + dz);
+      if (nb === BLOCK_WATER_FALL) {
+        fx += dx * 1.5;
+        fz += dz * 1.5;
+      } else if (nb === BLOCK_WATER) {
+        fx -= dx;
+        fz -= dz;
+      } else if (nb >= BLOCK_WATER_FLOW_1 && nb <= BLOCK_WATER_FLOW_7) {
+        const nbLevel = nb - BLOCK_WATER;
+        if (nbLevel > myLevel) {
+          fx += dx;
+          fz += dz;
+        } else if (nbLevel < myLevel) {
+          fx -= dx;
+          fz -= dz;
+        }
+      } else if (nb === BLOCK_AIR) {
+        const nbBelow = getGlobalBlock(gx + dx, gy - 1, gz + dz);
+        if (nbBelow === BLOCK_AIR || isWaterBlock(nbBelow)) {
+          fx += dx;
+          fz += dz;
+        }
+      }
+    }
+  }
+
+  const len = Math.hypot(fx, fz);
+  if (len > 0.001) {
+    fx /= len;
+    fz /= len;
+  }
+  return { fx, fz };
 };
 
 export function DroppedItem({
@@ -53,6 +157,13 @@ export function DroppedItem({
     () => getDroppedItemMaterials(item.blockType),
     [item.blockType],
   );
+  const [geoVersion, setGeoVersion] = useState(0);
+  const geometry = useMemo(() => {
+    void geoVersion;
+    return getDroppedItemGeometry(item.blockType, () =>
+      setGeoVersion((v) => v + 1),
+    );
+  }, [item.blockType, geoVersion]);
   const physics = useRef({ ...item });
   const ageRef = useRef(0);
   const tempVec = useMemo(() => new THREE.Vector3(), []);
@@ -72,7 +183,8 @@ export function DroppedItem({
       return;
     }
 
-    const canBePickedUp = ageRef.current > 0.5;
+    const pickupDelay = current.pickupDelay ?? 0.5;
+    const canBePickedUp = ageRef.current > pickupDelay;
 
     const isMagnetizedNow =
       canBePickedUp &&
@@ -95,11 +207,14 @@ export function DroppedItem({
       const distSq = dx * dx + dy * dy + dz * dz;
 
       if (distSq < PICKUP_RADIUS * PICKUP_RADIUS) {
-        const remaining = inventoryStore.addItem(current.blockType, 1);
+        const dropCount = current.count ?? 1;
+        const remaining = inventoryStore.addItem(current.blockType, dropCount);
         if (remaining === 0) {
+          soundManager.playPickup();
           onDespawn(item.id);
           return;
         } else {
+          current.count = remaining;
           current.isGrounded = false;
           current.vy = 2.0;
           current.vx = (Math.random() - 0.5) * 2;
@@ -130,7 +245,80 @@ export function DroppedItem({
       }
     }
 
-    if (!isMagnetized && !current.isGrounded) {
+    const waterCell = getWaterCell(current.x, current.y, current.z);
+    const inWater = isWaterBlock(waterCell.blockType);
+
+    if (!isMagnetized && inWater) {
+      current.isGrounded = false;
+      const waterDrag = Math.max(0, 1 - 4.5 * dt);
+      current.vx *= waterDrag;
+      current.vz *= waterDrag;
+
+      const { fx, fz } = getWaterFlowDirection(
+        waterCell.gx,
+        waterCell.gy,
+        waterCell.gz,
+        waterCell.blockType,
+      );
+
+      if (fx !== 0 || fz !== 0) {
+        const flowAccel = waterCell.blockType === BLOCK_WATER ? 7.5 : 15.0;
+        current.vx += fx * flowAccel * dt;
+        current.vz += fz * flowAccel * dt;
+      }
+
+      if (waterCell.blockType === BLOCK_WATER_FALL) {
+        current.vy = Math.max(-6.5, current.vy * waterDrag - 20.0 * dt);
+      } else {
+        const aboveType = getGlobalBlock(
+          waterCell.gx,
+          waterCell.gy + 1,
+          waterCell.gz,
+        );
+        if (isWaterBlock(aboveType)) {
+          current.vy = Math.min(2.2, current.vy * waterDrag + 10.0 * dt);
+        } else {
+          const surfaceY =
+            (waterCell.gy - 1 + getWaterSurfaceRatio(waterCell.blockType)) *
+            BLOCK_SIZE;
+          const targetFloatY = Math.max(
+            (waterCell.gy - 1) * BLOCK_SIZE + 0.18,
+            surfaceY - 0.1,
+          );
+          if (current.y < targetFloatY) {
+            current.vy = Math.min(2.0, current.vy * waterDrag + 12.0 * dt);
+          } else {
+            current.vy = current.vy * Math.max(0, 1 - 8.0 * dt) - 6.0 * dt;
+          }
+        }
+      }
+
+      let nextX = current.x + current.vx * dt;
+      if (checkSolid(nextX, current.y, current.z)) {
+        current.vx *= -0.2;
+        nextX = current.x;
+      }
+      current.x = nextX;
+
+      let nextZ = current.z + current.vz * dt;
+      if (checkSolid(current.x, current.y, nextZ)) {
+        current.vz *= -0.2;
+        nextZ = current.z;
+      }
+      current.z = nextZ;
+
+      const nextY = current.y + current.vy * dt;
+      if (current.vy > 0 && checkSolid(current.x, nextY + 0.175, current.z)) {
+        current.vy = 0;
+      } else if (
+        current.vy < 0 &&
+        checkSolid(current.x, nextY - 0.175, current.z)
+      ) {
+        current.vy = 0;
+      } else {
+        current.y = nextY;
+      }
+    } else if (!isMagnetized && !current.isGrounded) {
       current.vy -= 18.0 * dt;
 
       let nextX = current.x + current.vx * dt;
@@ -159,7 +347,7 @@ export function DroppedItem({
       } else if (current.vy < 0) {
         const bottomY = nextY - 0.175;
         if (checkSolid(current.x, bottomY, current.z)) {
-          const gy = Math.round(bottomY / BLOCK_SIZE + 0.5);
+          const gy = Math.floor(bottomY / BLOCK_SIZE) + 1;
           const surfaceY = gy * BLOCK_SIZE;
 
           current.y = surfaceY + HOVER_HEIGHT;
@@ -200,9 +388,8 @@ export function DroppedItem({
     <mesh
       ref={meshRef}
       position={[item.x, item.y, item.z]}
+      geometry={geometry}
       material={materials}
-    >
-      <boxGeometry args={[0.35, 0.35, 0.35]} />
-    </mesh>
+    />
   );
 }

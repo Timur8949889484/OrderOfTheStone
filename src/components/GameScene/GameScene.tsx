@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type {
   RefObject,
   MutableRefObject,
@@ -6,7 +6,7 @@ import type {
   SetStateAction,
   ComponentRef,
 } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { PointerLockControls } from "@react-three/drei";
 import { TerrainManager } from "../Chunk/TerrainManager";
 import { Player } from "../Player/Player";
@@ -14,12 +14,12 @@ import { Clouds } from "../Clouds/Clouds";
 import { DayNightCycle } from "../DayNightCycle/DayNightCycle";
 import { FpsCounter } from "./FpsCounter";
 import { ParticleManager } from "./ParticleManager";
-import {
-  MAP_SIZE,
-  CHUNK_SIZE,
-  IS_MOBILE, // <-- ДОБАВИЛИ ИМПОРТ
-} from "../../utils/constants";
+import { MAP_SIZE, CHUNK_SIZE, IS_MOBILE } from "../../utils/constants";
 import { ItemDropManager } from "../Items/ItemDropManager";
+import { soundManager } from "../../utils/soundManager";
+import { updateWaterAnimation } from "../../utils/materials";
+import { waterFlow } from "../../utils/waterFlow";
+import { gameEvents } from "../../utils/gameEvents";
 
 export function GpuCompiler() {
   const { gl, scene, camera } = useThree();
@@ -47,6 +47,7 @@ export function GpuCompiler() {
 
 interface GameSceneProps {
   isPaused: boolean;
+  isInventoryOpen?: boolean;
   isGameStarted: boolean;
   isGenerating: boolean;
   timeRef: MutableRefObject<number>;
@@ -54,7 +55,7 @@ interface GameSceneProps {
   currentChunkZ: number;
   onBlockBreak: (x: number, y: number, z: number) => void;
   onBlockPlace: (x: number, y: number, z: number, blockType: number) => void;
-  controlsRef: RefObject<ComponentRef<typeof PointerLockControls> | null>; // <--- Заменили any на точный тип
+  controlsRef: RefObject<ComponentRef<typeof PointerLockControls> | null>;
   fpsTextRef: RefObject<HTMLDivElement | null>;
   setShowFPS: Dispatch<SetStateAction<boolean>>;
   handleUnlock: () => void;
@@ -64,10 +65,47 @@ interface GameSceneProps {
   playerPosRef: MutableRefObject<{ x: number; y: number; z: number }>;
   handleChunkChange: (chunkX: number, chunkZ: number) => void;
   isReady?: boolean;
+  onOpenInventory?: (craftSize?: 2 | 3) => void;
+  setIsPointerLocked?: (locked: boolean) => void;
+}
+
+function WaterAnimator({
+  isPaused,
+  isGenerating,
+}: {
+  isPaused: boolean;
+  isGenerating: boolean;
+}) {
+  const waterTimeRef = useRef(0);
+  const flowAccumRef = useRef(0);
+  const tickCountRef = useRef(0);
+
+  useEffect(() => {
+    if (!isGenerating) {
+      waterFlow.reset();
+    }
+  }, [isGenerating]);
+
+  useFrame((_, delta) => {
+    if (isPaused) return;
+    const dt = Math.min(delta, 0.1);
+    waterTimeRef.current += dt;
+    updateWaterAnimation(waterTimeRef.current);
+
+    flowAccumRef.current += dt;
+    if (flowAccumRef.current >= 0.12) {
+      flowAccumRef.current = 0;
+      tickCountRef.current += 1;
+      waterFlow.tick(tickCountRef.current % 3 === 0);
+    }
+  });
+
+  return null;
 }
 
 export const GameScene = ({
   isPaused,
+  isInventoryOpen = false,
   isGameStarted,
   isGenerating,
   timeRef,
@@ -84,36 +122,28 @@ export const GameScene = ({
   currentWorldSeed,
   playerPosRef,
   handleChunkChange,
+  onOpenInventory,
+  setIsPointerLocked,
 }: GameSceneProps) => {
   const handleMiningHit = useCallback(
     (x: number, y: number, z: number, blockType: number = 2) => {
-      window.dispatchEvent(
-        new CustomEvent("spawn-mining-particles", {
-          detail: { x, y, z, blockType },
-        }),
-      );
+      soundManager.playHit(blockType);
+      gameEvents.emit("spawn-mining-particles", { x, y, z, blockType });
     },
     [],
   );
 
   const handleBlockBreakWithParticles = useCallback(
     (x: number, y: number, z: number, blockType: number = 2) => {
-      window.dispatchEvent(
-        new CustomEvent("spawn-break-particles", {
-          detail: { x, y, z, blockType },
-        }),
-      );
+      soundManager.playBreak(blockType);
+      gameEvents.emit("spawn-break-particles", { x, y, z, blockType });
       onBlockBreak(x, y, z);
-      window.dispatchEvent(
-        new CustomEvent("block-broken", {
-          detail: {
-            x: Math.round(x),
-            y: Math.round(y),
-            z: Math.round(z),
-            blockType,
-          },
-        }),
-      );
+      gameEvents.emit("block-broken", {
+        x: Math.round(x),
+        y: Math.round(y),
+        z: Math.round(z),
+        blockType,
+      });
     },
     [onBlockBreak],
   );
@@ -139,6 +169,11 @@ export const GameScene = ({
         timeRef={timeRef}
       />
 
+      <WaterAnimator
+        isPaused={isPaused || !isGameStarted}
+        isGenerating={isGenerating}
+      />
+
       <TerrainManager
         playerChunkX={currentChunkX}
         playerChunkZ={currentChunkZ}
@@ -146,16 +181,15 @@ export const GameScene = ({
         isGenerating={isGenerating}
       />
 
-      <Clouds mapSize={MAP_SIZE} isPaused={isPaused || !isGameStarted} />
+      <Clouds isPaused={isPaused || !isGameStarted} />
 
       <ParticleManager />
       <ItemDropManager
         isPaused={isPaused || !isGameStarted}
         playerPosRef={playerPosRef}
       />
-
       <Player
-        isPaused={isPaused || !isGameStarted}
+        isPaused={isPaused || isInventoryOpen || !isGameStarted}
         controlsRef={controlsRef}
         setShowFPS={setShowFPS}
         mapSize={MAP_SIZE}
@@ -165,16 +199,19 @@ export const GameScene = ({
         seed={currentWorldSeed}
         posRef={playerPosRef}
         onBlockBreak={handleBlockBreakWithParticles}
-        onBlockPlace={onBlockPlace} // <-- Передаем в Player
+        onBlockPlace={onBlockPlace}
         onMiningHit={handleMiningHit}
+        onOpenInventory={onOpenInventory}
       />
 
-      {/* ПК-контроллер скрыт на мобилках */}
       {!IS_MOBILE && (
         <PointerLockControls
           ref={controlsRef}
           selector="#unclickable"
-          onLock={() => setIsPaused(false)}
+          onLock={() => {
+            setIsPaused(false);
+            setIsPointerLocked?.(true);
+          }}
           onUnlock={handleUnlock}
         />
       )}

@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { PointerLockControls } from "@react-three/drei";
 import { MainMenu } from "./components/UI/MainMenu/MainMenu";
@@ -11,13 +11,28 @@ import { useWorldSave } from "./hooks/useWorldSave";
 import { useBlockManager } from "./hooks/useBlockManager";
 import { useChunkManager } from "./utils/useChunkManager";
 
-import { MAP_SIZE, CHUNK_SIZE } from "./utils/constants";
-import { initTerrainSeed } from "./utils/terrain";
+import {
+  BLOCK_SIZE,
+  MAP_SIZE,
+  CHUNK_SIZE,
+  WATER_LEVEL,
+  IS_MOBILE,
+  isTorchBlock,
+  isWaterBlock,
+} from "./utils/constants";
+import {
+  initTerrainSeed,
+  getSurfaceHeight,
+  BOTTOM_STONE_Y,
+} from "./utils/terrain";
+import { getGlobalBlock } from "./store/chunkStore";
+import { healthStore } from "./store/healthStore";
+import { useHealth } from "./hooks/useHealth";
+import { DeathScreen } from "./components/UI/DeathScreen";
 import { inventoryStore } from "./store/inventoryStore";
-import { blockStore } from "./store/blockStore"; // <-- ДОБАВИЛИ ЭТО
+import { blockStore } from "./store/blockStore";
+import { InventoryModal } from "./components/UI/Inventory/InventoryModal";
 import "./App.scss";
-
-const BLOCK_SIZE = 1.5;
 
 function App() {
   const controlsRef =
@@ -58,13 +73,71 @@ function App() {
     gameState.currentWorld?.id,
   );
 
+  const { isDead } = useHealth();
+  const { setIsInventoryOpen } = gameState;
+
+  useEffect(() => {
+    if (!isDead) return;
+    inventoryStore.returnAllTempItems();
+    setIsInventoryOpen(false);
+    if (!IS_MOBILE && controlsRef.current) {
+      controlsRef.current.unlock();
+    }
+  }, [isDead, setIsInventoryOpen]);
+
+  const getSafeSpawnPos = () => {
+    const spawnGrid = Math.floor(MAP_SIZE / 2);
+    let surfaceY = Math.max(
+      getSurfaceHeight(spawnGrid, spawnGrid),
+      WATER_LEVEL,
+    );
+    let waterTop = -Infinity;
+
+    for (let y = 128; y >= BOTTOM_STONE_Y; y--) {
+      const b = getGlobalBlock(spawnGrid, y, spawnGrid);
+      if (b === -1) {
+        surfaceY += 0.5;
+        break;
+      }
+      if (isWaterBlock(b)) {
+        if (y > waterTop) waterTop = y;
+        continue;
+      }
+      if (b !== 0 && !isTorchBlock(b)) {
+        surfaceY = Math.max(y, waterTop);
+        break;
+      }
+    }
+
+    return {
+      x: spawnGrid * BLOCK_SIZE,
+      y: surfaceY * BLOCK_SIZE,
+      z: spawnGrid * BLOCK_SIZE,
+    };
+  };
+
+  const handleRespawn = () => {
+    playerPosRef.current = getSafeSpawnPos();
+    window.dispatchEvent(new CustomEvent("player-respawn"));
+    healthStore.respawn();
+    gameState.setIsPaused(false);
+    if (!IS_MOBILE) {
+      gameState.tryLockPointer();
+    }
+  };
+
   const handleExitToMenu = async () => {
     if (controlsRef.current) controlsRef.current.unlock();
+    inventoryStore.returnAllTempItems();
+    gameState.setIsInventoryOpen(false);
 
-    // 1. Ждем сохранения ДО того, как спрячем чанки!
+    if (healthStore.isDead) {
+      playerPosRef.current = getSafeSpawnPos();
+      healthStore.respawn();
+    }
+
     await saveWorldData();
 
-    // 2. Теперь безопасно скрываем всё и открываем меню
     gameState.setIsPaused(true);
     gameState.setIsGameStarted(false);
     gameState.setIsGenerating(false);
@@ -85,8 +158,22 @@ function App() {
         </p>
       </div>
 
-      {/* НОВОЕ: Добавлен onContextMenu */}
-      <div className="app-container" onContextMenu={(e) => e.preventDefault()}>
+      <div
+        className="app-container"
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={() => {
+          if (
+            gameState.isGameStarted &&
+            !gameState.isMenuVisible &&
+            !gameState.isPaused &&
+            !gameState.isInventoryOpen &&
+            !isDead &&
+            !document.pointerLockElement
+          ) {
+            gameState.tryLockPointer();
+          }
+        }}
+      >
         {gameState.isMenuVisible && (
           <MainMenu
             onStartLock={gameState.handleStartLock}
@@ -102,9 +189,9 @@ function App() {
 
               timeRef.current = world.time_of_day || 0;
 
-              // СИНХРОННАЯ ИНИЦИАЛИЗАЦИЯ (Очень важно делать это ДО setIsGenerating)
               inventoryStore.init(world.inventory);
-              blockStore.init(world.modified_blocks); // <-- НОВОЕ: Загружаем сломанные блоки сразу!
+              blockStore.init(world.modified_blocks);
+              healthStore.init();
 
               gameState.setCurrentWorld(world);
               gameState.setIsGenerating(true);
@@ -116,6 +203,8 @@ function App() {
         )}
 
         {gameState.isPaused &&
+          !isDead &&
+          !gameState.isInventoryOpen &&
           gameState.isGameStarted &&
           !gameState.isMenuVisible && (
             <PauseMenu
@@ -125,17 +214,35 @@ function App() {
             />
           )}
 
+        {isDead && gameState.isGameStarted && !gameState.isMenuVisible && (
+          <DeathScreen
+            onRespawn={handleRespawn}
+            onExitToMenu={handleExitToMenu}
+          />
+        )}
+
+        {gameState.isInventoryOpen &&
+          !isDead &&
+          gameState.isGameStarted &&
+          !gameState.isMenuVisible && (
+            <InventoryModal onClose={gameState.closeInventory} />
+          )}
+
         <GameOverlay
           showFPS={gameState.showFPS}
           fpsTextRef={gameState.fpsTextRef as RefObject<HTMLDivElement>}
-          isPaused={gameState.isPaused}
+          isPaused={gameState.isPaused || isDead}
           isGameStarted={gameState.isGameStarted}
           isMenuVisible={gameState.isMenuVisible}
-          onOpenMenu={gameState.handleUnlock} // <--- ДОБАВИЛИ ЭТО
+          isInventoryOpen={gameState.isInventoryOpen || isDead}
+          isPointerLocked={gameState.isPointerLocked}
+          onOpenMenu={gameState.handleUnlock}
+          onOpenInventory={gameState.openInventory}
         />
 
         <GameScene
-          isPaused={gameState.isPaused}
+          isPaused={gameState.isPaused || isDead}
+          isInventoryOpen={gameState.isInventoryOpen || isDead}
           isGameStarted={gameState.isGameStarted}
           isGenerating={gameState.isGenerating}
           timeRef={timeRef}
@@ -153,6 +260,8 @@ function App() {
           playerPosRef={playerPosRef}
           handleChunkChange={handleChunkChange}
           isReady={isReady}
+          onOpenInventory={gameState.openInventory}
+          setIsPointerLocked={gameState.setIsPointerLocked}
         />
       </div>
     </>

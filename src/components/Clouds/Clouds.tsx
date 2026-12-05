@@ -4,81 +4,111 @@ import * as THREE from "three";
 import { customFogUniforms } from "../../utils/materials";
 
 interface CloudsProps {
-  mapSize: number;
   isPaused: boolean;
 }
 
-const BLOCK_SIZE = 14;
-const GRID_SIZE = 100;
-const CLOUD_RANGE = GRID_SIZE * BLOCK_SIZE;
-const HALF_RANGE = CLOUD_RANGE / 2; // 700
+const VOXEL_XZ = 18;
+const CLOUD_RANGE = 1840;
+const HALF_RANGE = CLOUD_RANGE / 2; // 920
 
-const CLOUD_HEIGHT = 160;
-const SPEED = 1.0;
-
-const CLOUD_VARIATIONS = [
-  // Форма 0: квадрат 3х3
-  [
-    [0, 0],
-    [1, 0],
-    [2, 0],
-    [0, 1],
-    [1, 1],
-    [2, 1],
-    [0, 2],
-    [1, 2],
-    [2, 2],
-  ],
-  // Форма 1
-  [
-    [0, 0],
-    [1, 0],
-    [2, 0],
-    [3, 0],
-    [1, 1],
-    [2, 1],
-  ],
-  // Форма 2
-  [
-    [0, 1],
-    [1, 1],
-    [2, 1],
-    [3, 1],
-    [4, 1],
-    [2, 0],
-    [3, 0],
-  ],
-  // Форма 3
-  [
-    [1, 0],
-    [2, 0],
-    [0, 1],
-    [1, 1],
-    [2, 1],
-    [3, 1],
-    [1, 2],
-    [2, 2],
-  ],
-];
+const CLOUD_MIN_HEIGHT = 165;
+const CLOUD_HEIGHT_SPAN = 200;
+const SPEED = 1.3;
 
 function pureRandom(seed: number): number {
   const x = Math.sin(seed) * 43758.5453123;
   return x - Math.floor(x);
 }
 
+type Rect2D = [number, number, number, number]; // x0, x1, z0, z1
+
+function build2DShape(rects: Rect2D[]): [number, number][] {
+  const used = new Set<string>();
+  const cells: [number, number][] = [];
+
+  for (const [x0, x1, z0, z1] of rects) {
+    for (let x = x0; x <= x1; x++) {
+      for (let z = z0; z <= z1; z++) {
+        const key = `${x},${z}`;
+        if (!used.has(key)) {
+          used.add(key);
+          cells.push([x, z]);
+        }
+      }
+    }
+  }
+  return cells;
+}
+
+// 6 монолитных форм с разной вертикальной толщиной (20–32)
+const CLOUD_VARIATIONS: { cells: [number, number][]; height: number }[] = [
+  {
+    height: 28,
+    cells: build2DShape([
+      [-2, 2, -1, 1],
+      [-1, 1, -2, 2],
+    ]),
+  },
+  {
+    height: 24,
+    cells: build2DShape([
+      [-3, 2, -1, 1],
+      [-1, 1, 1, 2],
+    ]),
+  },
+  {
+    height: 30,
+    cells: build2DShape([
+      [-2, 1, -2, 1],
+      [-1, 2, -1, 2],
+    ]),
+  },
+  {
+    height: 22,
+    cells: build2DShape([
+      [-2, 1, -1, 1],
+      [0, 1, 1, 2],
+    ]),
+  },
+  {
+    height: 26,
+    cells: build2DShape([
+      [-2, 2, -1, 1],
+      [-1, 1, -2, 0],
+    ]),
+  },
+  {
+    height: 20,
+    cells: build2DShape([
+      [-1, 1, -1, 1],
+      [-2, -1, 0, 1],
+    ]),
+  },
+];
+
+const VARIATION_RADII = CLOUD_VARIATIONS.map(({ cells }) => {
+  let maxDistSq = 0;
+  for (const [x, z] of cells) {
+    const wx = Math.abs(x) * VOXEL_XZ + VOXEL_XZ * 0.6;
+    const wz = Math.abs(z) * VOXEL_XZ + VOXEL_XZ * 0.6;
+    const dSq = wx * wx + wz * wz;
+    if (dSq > maxDistSq) maxDistSq = dSq;
+  }
+  return Math.sqrt(maxDistSq);
+});
+
 // ============================================================================
-// ГЕНЕРАТОР МОНОЛИТНОЙ ГЕОМЕТРИИ (БЕЗ ВНУТРЕННИХ СТЕНОК И ШВОВ)
+// ГЕНЕРАТОР МОНОЛИТНОГО ВЫСОКОГО ОБЛАКА (БЕЗ ВНУТРЕННИХ ГРАНЕЙ)
 // ============================================================================
-function createSeamlessCloudGeometry(
-  shape: number[][],
-  blockSize: number,
+function createMonolithicCloudGeometry(
+  cells: [number, number][],
+  voxelXZ: number,
   height: number,
 ): THREE.BufferGeometry {
-  const H = height / 2;
-  const B = blockSize;
-  const HB = B / 2;
+  const HX = voxelXZ / 2;
+  const HY = height / 2;
 
-  const shapeSet = new Set(shape.map(([x, z]) => `${x},${z}`));
+  const cellSet = new Set(cells.map(([x, z]) => `${x},${z}`));
 
   const positions: number[] = [];
   const normals: number[] = [];
@@ -106,16 +136,16 @@ function createSeamlessCloudGeometry(
     vertCount += 4;
   };
 
-  for (const [bx, bz] of shape) {
-    const cx = bx * B;
-    const cz = bz * B;
+  for (const [bx, bz] of cells) {
+    const cx = bx * voxelXZ;
+    const cz = bz * voxelXZ;
 
-    const x0 = cx - HB;
-    const x1 = cx + HB;
-    const z0 = cz - HB;
-    const z1 = cz + HB;
-    const y0 = -H;
-    const y1 = H;
+    const x0 = cx - HX;
+    const x1 = cx + HX;
+    const y0 = -HY;
+    const y1 = HY;
+    const z0 = cz - HX;
+    const z1 = cz + HX;
 
     // ВЕРХ (+Y)
     addQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0]);
@@ -124,7 +154,7 @@ function createSeamlessCloudGeometry(
     addQuad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]);
 
     // СЕВЕР (-Z)
-    if (!shapeSet.has(`${bx},${bz - 1}`)) {
+    if (!cellSet.has(`${bx},${bz - 1}`)) {
       addQuad(
         [x1, y0, z0],
         [x0, y0, z0],
@@ -135,7 +165,7 @@ function createSeamlessCloudGeometry(
     }
 
     // ЮГ (+Z)
-    if (!shapeSet.has(`${bx},${bz + 1}`)) {
+    if (!cellSet.has(`${bx},${bz + 1}`)) {
       addQuad(
         [x0, y0, z1],
         [x1, y0, z1],
@@ -146,7 +176,7 @@ function createSeamlessCloudGeometry(
     }
 
     // ЗАПАД (-X)
-    if (!shapeSet.has(`${bx - 1},${bz}`)) {
+    if (!cellSet.has(`${bx - 1},${bz}`)) {
       addQuad(
         [x0, y0, z0],
         [x0, y0, z1],
@@ -157,7 +187,7 @@ function createSeamlessCloudGeometry(
     }
 
     // ВОСТОК (+X)
-    if (!shapeSet.has(`${bx + 1},${bz}`)) {
+    if (!cellSet.has(`${bx + 1},${bz}`)) {
       addQuad(
         [x1, y0, z1],
         [x1, y0, z0],
@@ -180,26 +210,74 @@ export function Clouds({ isPaused }: CloudsProps) {
   const dummyMatrix = useMemo(() => new THREE.Matrix4(), []);
 
   const geometries = useMemo(() => {
-    return CLOUD_VARIATIONS.map((shape) =>
-      createSeamlessCloudGeometry(shape, BLOCK_SIZE, 10),
+    return CLOUD_VARIATIONS.map(({ cells, height }) =>
+      createMonolithicCloudGeometry(cells, VOXEL_XZ, height),
     );
   }, []);
 
+  // Проход 1: буфер глубины (убирает внутреннее просвечивание вогнутых стенок)
+  const depthMaterial = useMemo(() => {
+    const mat = new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: true,
+      transparent: true,
+      fog: false,
+    });
+
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = `
+        varying vec3 vWorldPos;
+        ${shader.vertexShader}
+      `.replace(
+        `#include <project_vertex>`,
+        `
+        #include <project_vertex>
+        #ifdef USE_INSTANCING
+          vWorldPos = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+        #else
+          vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+        #endif
+        `,
+      );
+
+      shader.fragmentShader = `
+        varying vec3 vWorldPos;
+        ${shader.fragmentShader}
+      `.replace(
+        `#include <dithering_fragment>`,
+        `
+        #include <dithering_fragment>
+        float dist = length(vWorldPos.xz - cameraPosition.xz);
+        if (dist > 875.0) discard;
+        `,
+      );
+    };
+
+    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_depth_v1";
+    return mat;
+  }, []);
+
+  // Проход 2: чистое полупрозрачное окрашивание с мягким градиентом по высоте
   const cloudMaterial = useMemo(() => {
     const mat = new THREE.MeshBasicMaterial({
       color: "#ffffff",
-      transparent: false,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      depthFunc: THREE.LessEqualDepth,
       fog: false,
     });
 
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.customFogColor = customFogUniforms.fogColor;
       shader.uniforms.customSkyTopColor = customFogUniforms.skyTopColor;
+      shader.uniforms.customSkyLightColor = customFogUniforms.skyLightColor;
       shader.uniforms.customHorizonHeight = customFogUniforms.horizonHeight;
 
       shader.vertexShader = `
         varying vec3 vWorldPos;
         varying vec3 vLocalNormal;
+        varying float vLocalY;
         ${shader.vertexShader}
       `.replace(
         `#include <project_vertex>`,
@@ -212,16 +290,19 @@ export function Clouds({ isPaused }: CloudsProps) {
         #endif
         
         vLocalNormal = normal;
+        vLocalY = position.y;
         `,
       );
 
       shader.fragmentShader = `
         uniform vec3 customFogColor;
         uniform vec3 customSkyTopColor;
+        uniform vec3 customSkyLightColor;
         uniform float customHorizonHeight;
 
         varying vec3 vWorldPos;
         varying vec3 vLocalNormal;
+        varying float vLocalY;
         ${shader.fragmentShader}
       `.replace(
         `#include <dithering_fragment>`,
@@ -233,71 +314,81 @@ export function Clouds({ isPaused }: CloudsProps) {
         float t = smoothstep(-0.05, customHorizonHeight, h);
         vec3 exactSkyColor = mix(customFogColor, customSkyTopColor, t);
 
-        vec3 cloudColor = vec3(1.0);
-        
-        if (vLocalNormal.y < -0.5) {
-          cloudColor = mix(vec3(0.65), customFogColor, 0.4);
-        } else if (abs(vLocalNormal.y) < 0.5) {
-          cloudColor = mix(vec3(0.85), customFogColor, 0.1);
+        float heightFactor = clamp((vLocalY + 15.0) / 30.0, 0.0, 1.0);
+        vec3 topColor = vec3(1.0, 0.99, 1.0);
+        vec3 sideColor = mix(vec3(0.76, 0.78, 0.92), vec3(0.99, 0.98, 1.0), heightFactor);
+        vec3 bottomColor = mix(vec3(0.58, 0.61, 0.79), customFogColor * 0.85, 0.28);
+
+        vec3 cloudColor = sideColor;
+        if (vLocalNormal.y > 0.5) {
+          cloudColor = topColor;
+        } else if (vLocalNormal.y < -0.5) {
+          cloudColor = bottomColor;
         }
-        
-        gl_FragColor.rgb = cloudColor;
+
+        cloudColor *= customSkyLightColor;
 
         float dist = length(vWorldPos.xz - cameraPosition.xz);
-        float fade = smoothstep(450.0, 650.0, dist);
+        float fade = smoothstep(560.0, 880.0, dist);
         
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, exactSkyColor, fade);
+        gl_FragColor.rgb = mix(cloudColor, exactSkyColor, fade * 0.55);
+        gl_FragColor.a = 0.85 * (1.0 - fade);
         `,
       );
     };
 
+    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_v1";
     return mat;
   }, []);
 
-  // ============================================================================
-  // ГЕНЕРАЦИЯ ОБЛАКОВ С РАЗНОЙ ВЫСОТОЙ
-  // ============================================================================
   const cloudsByShape = useMemo(() => {
-    // Теперь храним также и персональную высоту каждого облака
-    const groups: { initialX: number; initialZ: number; height: number }[][] = [
-      [],
-      [],
-      [],
-      [],
-    ];
-    const TOTAL_CLOUDS = 200;
+    const groups: { initialX: number; initialZ: number; height: number }[][] =
+      Array.from({ length: CLOUD_VARIATIONS.length }, () => []);
 
-    for (let c = 0; c < TOTAL_CLOUDS; c++) {
-      const startX = Math.floor(pureRandom(c * 12.98) * GRID_SIZE);
-      const startZ = Math.floor(pureRandom(c * 43.75) * GRID_SIZE);
-      const randForm = pureRandom(c * 93.12);
-      const varIdx = Math.floor(randForm * CLOUD_VARIATIONS.length);
+    const placed: { x: number; z: number; radius: number }[] = [];
+    const MIN_GAP = 10;
 
-      // ИСПРАВЛЕНИЕ: Вычисляем разброс высоты
-      const randHeight = pureRandom(c * 55.44);
-      let heightOffset = 0;
-      if (randHeight < 0.3) {
-        heightOffset = -16; // 30% облаков чуть ниже
-      } else if (randHeight > 0.7) {
-        heightOffset = 16; // 30% облаков чуть выше
+    for (let attempt = 0; attempt < 2500 && placed.length < 135; attempt++) {
+      const x = (pureRandom(attempt * 17.31 + 3.1) - 0.5) * CLOUD_RANGE;
+      const z = (pureRandom(attempt * 41.73 + 9.7) - 0.5) * CLOUD_RANGE;
+      const varIdx = Math.floor(
+        pureRandom(attempt * 83.17 + 1.9) * CLOUD_VARIATIONS.length,
+      );
+      const radius = VARIATION_RADII[varIdx];
+
+      let overlaps = false;
+      for (let j = 0; j < placed.length; j++) {
+        const other = placed[j];
+        let dx = Math.abs(x - other.x);
+        let dz = Math.abs(z - other.z);
+        if (dx > HALF_RANGE) dx = CLOUD_RANGE - dx;
+        if (dz > HALF_RANGE) dz = CLOUD_RANGE - dz;
+
+        const minDist = radius + other.radius + MIN_GAP;
+        if (dx * dx + dz * dz < minDist * minDist) {
+          overlaps = true;
+          break;
+        }
       }
 
-      groups[varIdx].push({
-        initialX: -HALF_RANGE + startX * BLOCK_SIZE,
-        initialZ: -HALF_RANGE + startZ * BLOCK_SIZE,
-        height: CLOUD_HEIGHT + heightOffset,
-      });
+      if (!overlaps) {
+        const height =
+          CLOUD_MIN_HEIGHT +
+          pureRandom(attempt * 67.43 + 5.2) * CLOUD_HEIGHT_SPAN;
+        placed.push({ x, z, radius });
+        groups[varIdx].push({
+          initialX: x,
+          initialZ: z,
+          height,
+        });
+      }
     }
 
     return groups;
   }, []);
 
-  const meshRefs = [
-    useRef<THREE.InstancedMesh>(null),
-    useRef<THREE.InstancedMesh>(null),
-    useRef<THREE.InstancedMesh>(null),
-    useRef<THREE.InstancedMesh>(null),
-  ];
+  const depthRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
+  const meshRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
 
   useFrame((state, delta) => {
     if (!isPaused) timeRef.current += delta;
@@ -307,8 +398,9 @@ export function Clouds({ isPaused }: CloudsProps) {
     const camZ = state.camera.position.z;
 
     cloudsByShape.forEach((clouds, shapeIdx) => {
-      const mesh = meshRefs[shapeIdx].current;
-      if (!mesh) return;
+      const depthMesh = depthRefs.current[shapeIdx];
+      const colorMesh = meshRefs.current[shapeIdx];
+      if (!depthMesh || !colorMesh) return;
 
       clouds.forEach((cloud, i) => {
         const rawX = cloud.initialX + globalOffset;
@@ -323,12 +415,13 @@ export function Clouds({ isPaused }: CloudsProps) {
         if (dz < -HALF_RANGE) dz += CLOUD_RANGE;
         const finalZ = camZ + dz;
 
-        // Позиционируем облако с учетом его индивидуальной высоты
         dummyMatrix.setPosition(finalX, cloud.height, finalZ);
-        mesh.setMatrixAt(i, dummyMatrix);
+        depthMesh.setMatrixAt(i, dummyMatrix);
+        colorMesh.setMatrixAt(i, dummyMatrix);
       });
 
-      mesh.instanceMatrix.needsUpdate = true;
+      depthMesh.instanceMatrix.needsUpdate = true;
+      colorMesh.instanceMatrix.needsUpdate = true;
     });
   });
 
@@ -336,9 +429,23 @@ export function Clouds({ isPaused }: CloudsProps) {
     <group>
       {cloudsByShape.map((clouds, shapeIdx) => (
         <instancedMesh
-          key={shapeIdx}
-          ref={meshRefs[shapeIdx]}
+          key={`d-${shapeIdx}`}
+          ref={(el) => {
+            depthRefs.current[shapeIdx] = el;
+          }}
+          args={[geometries[shapeIdx], depthMaterial, clouds.length]}
+          renderOrder={0}
+          frustumCulled={false}
+        />
+      ))}
+      {cloudsByShape.map((clouds, shapeIdx) => (
+        <instancedMesh
+          key={`c-${shapeIdx}`}
+          ref={(el) => {
+            meshRefs.current[shapeIdx] = el;
+          }}
           args={[geometries[shapeIdx], cloudMaterial, clouds.length]}
+          renderOrder={1}
           frustumCulled={false}
         />
       ))}

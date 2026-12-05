@@ -1,0 +1,372 @@
+export type SoundCategory = "grass" | "dirt" | "stone" | "wood" | "leaves";
+export type ToolCategory =
+  | "pickaxe"
+  | "axe"
+  | "shovel"
+  | "sword"
+  | "hoe"
+  | "none";
+
+export interface AtlasSlots {
+  top: number;
+  sideX: number;
+  sideZ: number;
+  bottom: number;
+}
+
+export interface BlockDef {
+  id: number;
+  solid: boolean;
+  transparent: boolean;
+  placeable: boolean;
+  breakTime: number;
+  preferredTool: ToolCategory;
+  sound: SoundCategory;
+  dropId?: number;
+  lightLevel?: number;
+  atlasSlots?: AtlasSlots;
+  tint?: readonly [number, number, number];
+}
+
+export interface ItemDef {
+  id: number;
+  maxStack: number;
+  tool?: {
+    category: Exclude<ToolCategory, "none">;
+    speedMultiplier: number;
+  };
+}
+
+// --- ID БЛОКОВ ---
+export const BLOCK_AIR = 0;
+export const BLOCK_GRASS = 1;
+export const BLOCK_DIRT = 2;
+export const BLOCK_STONE = 3;
+export const BLOCK_OAK_LOG = 4;
+export const BLOCK_OAK_LEAVES = 5;
+export const BLOCK_COBBLESTONE = 6;
+export const BLOCK_COAL_ORE = 7;
+export const BLOCK_IRON_ORE = 8;
+export const BLOCK_OAK_PLANKS = 9;
+export const BLOCK_SAND = 10;
+export const BLOCK_TORCH = 11;
+export const BLOCK_TORCH_EAST = 12;
+export const BLOCK_TORCH_WEST = 13;
+export const BLOCK_TORCH_SOUTH = 14;
+export const BLOCK_TORCH_NORTH = 15;
+export const BLOCK_CRAFTING_TABLE = 16;
+export const BLOCK_WATER = 17;
+export const BLOCK_WATER_FLOW_1 = 18;
+export const BLOCK_WATER_FLOW_2 = 19;
+export const BLOCK_WATER_FLOW_3 = 20;
+export const BLOCK_WATER_FLOW_4 = 21;
+export const BLOCK_WATER_FLOW_5 = 22;
+export const BLOCK_WATER_FLOW_6 = 23;
+export const BLOCK_WATER_FLOW_7 = 24;
+export const BLOCK_WATER_FALL = 25;
+
+// --- ID ПРЕДМЕТОВ И ИНСТРУМЕНТОВ ---
+export const ITEM_COAL = 100;
+export const ITEM_STICK = 101;
+export const ITEM_WOODEN_PICKAXE = 102;
+export const ITEM_WOODEN_AXE = 103;
+export const ITEM_WOODEN_SHOVEL = 104;
+export const ITEM_WOODEN_SWORD = 105;
+export const ITEM_WOODEN_HOE = 106;
+export const ITEM_STONE_PICKAXE = 107;
+export const ITEM_STONE_AXE = 108;
+export const ITEM_STONE_SHOVEL = 109;
+export const ITEM_STONE_SWORD = 110;
+export const ITEM_STONE_HOE = 111;
+
+const uniformSlots = (slot: number): AtlasSlots => ({
+  top: slot,
+  sideX: slot,
+  sideZ: slot,
+  bottom: slot,
+});
+
+const TORCH_IDS = [
+  BLOCK_TORCH,
+  BLOCK_TORCH_EAST,
+  BLOCK_TORCH_WEST,
+  BLOCK_TORCH_SOUTH,
+  BLOCK_TORCH_NORTH,
+] as const;
+
+const WATER_IDS = [
+  BLOCK_WATER,
+  BLOCK_WATER_FLOW_1,
+  BLOCK_WATER_FLOW_2,
+  BLOCK_WATER_FLOW_3,
+  BLOCK_WATER_FLOW_4,
+  BLOCK_WATER_FLOW_5,
+  BLOCK_WATER_FLOW_6,
+  BLOCK_WATER_FLOW_7,
+  BLOCK_WATER_FALL,
+] as const;
+
+export const BLOCK_REGISTRY: Record<number, BlockDef> = {
+  [BLOCK_GRASS]: {
+    id: BLOCK_GRASS,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 0.65,
+    preferredTool: "shovel",
+    sound: "grass",
+    dropId: BLOCK_DIRT,
+    atlasSlots: { top: 0, sideX: 1, sideZ: 1, bottom: 2 },
+  },
+  [BLOCK_DIRT]: {
+    id: BLOCK_DIRT,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 0.55,
+    preferredTool: "shovel",
+    sound: "dirt",
+    atlasSlots: uniformSlots(2),
+  },
+  [BLOCK_STONE]: {
+    id: BLOCK_STONE,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.2,
+    preferredTool: "pickaxe",
+    sound: "stone",
+    dropId: BLOCK_COBBLESTONE,
+    atlasSlots: uniformSlots(3),
+  },
+  [BLOCK_OAK_LOG]: {
+    id: BLOCK_OAK_LOG,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.3,
+    preferredTool: "axe",
+    sound: "wood",
+    atlasSlots: { top: 5, sideX: 4, sideZ: 4, bottom: 5 },
+  },
+  [BLOCK_OAK_LEAVES]: {
+    id: BLOCK_OAK_LEAVES,
+    solid: true,
+    transparent: true,
+    placeable: true,
+    breakTime: 0.25,
+    preferredTool: "sword",
+    sound: "leaves",
+    dropId: 0,
+    atlasSlots: uniformSlots(6),
+    tint: [0.45, 0.65, 0.45],
+  },
+  [BLOCK_COBBLESTONE]: {
+    id: BLOCK_COBBLESTONE,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.2,
+    preferredTool: "pickaxe",
+    sound: "stone",
+    atlasSlots: uniformSlots(10),
+  },
+  [BLOCK_COAL_ORE]: {
+    id: BLOCK_COAL_ORE,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.35,
+    preferredTool: "pickaxe",
+    sound: "stone",
+    dropId: ITEM_COAL,
+    atlasSlots: uniformSlots(8),
+  },
+  [BLOCK_IRON_ORE]: {
+    id: BLOCK_IRON_ORE,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.5,
+    preferredTool: "pickaxe",
+    sound: "stone",
+    atlasSlots: uniformSlots(9),
+  },
+  [BLOCK_OAK_PLANKS]: {
+    id: BLOCK_OAK_PLANKS,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.0,
+    preferredTool: "axe",
+    sound: "wood",
+    atlasSlots: uniformSlots(11),
+  },
+  [BLOCK_SAND]: {
+    id: BLOCK_SAND,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 0.45,
+    preferredTool: "shovel",
+    sound: "dirt",
+    atlasSlots: uniformSlots(12),
+  },
+  [BLOCK_CRAFTING_TABLE]: {
+    id: BLOCK_CRAFTING_TABLE,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.3,
+    preferredTool: "axe",
+    sound: "wood",
+    atlasSlots: { top: 7, sideX: 16, sideZ: 17, bottom: 18 },
+  },
+};
+
+for (const id of TORCH_IDS) {
+  BLOCK_REGISTRY[id] = {
+    id,
+    solid: false,
+    transparent: true,
+    placeable: true,
+    breakTime: 0.15,
+    preferredTool: "none",
+    sound: "wood",
+    dropId: BLOCK_TORCH,
+    lightLevel: 14,
+  };
+}
+
+for (const id of WATER_IDS) {
+  BLOCK_REGISTRY[id] = {
+    id,
+    solid: false,
+    transparent: true,
+    placeable: false,
+    breakTime: 1.0,
+    preferredTool: "none",
+    sound: "stone",
+  };
+}
+
+export const ITEM_REGISTRY: Record<number, ItemDef> = {
+  [ITEM_COAL]: { id: ITEM_COAL, maxStack: 64 },
+  [ITEM_STICK]: { id: ITEM_STICK, maxStack: 64 },
+  [ITEM_WOODEN_PICKAXE]: {
+    id: ITEM_WOODEN_PICKAXE,
+    maxStack: 1,
+    tool: { category: "pickaxe", speedMultiplier: 2.2 },
+  },
+  [ITEM_WOODEN_AXE]: {
+    id: ITEM_WOODEN_AXE,
+    maxStack: 1,
+    tool: { category: "axe", speedMultiplier: 2.2 },
+  },
+  [ITEM_WOODEN_SHOVEL]: {
+    id: ITEM_WOODEN_SHOVEL,
+    maxStack: 1,
+    tool: { category: "shovel", speedMultiplier: 2.2 },
+  },
+  [ITEM_WOODEN_SWORD]: {
+    id: ITEM_WOODEN_SWORD,
+    maxStack: 1,
+    tool: { category: "sword", speedMultiplier: 1.5 },
+  },
+  [ITEM_WOODEN_HOE]: {
+    id: ITEM_WOODEN_HOE,
+    maxStack: 1,
+    tool: { category: "hoe", speedMultiplier: 1.0 },
+  },
+  [ITEM_STONE_PICKAXE]: {
+    id: ITEM_STONE_PICKAXE,
+    maxStack: 1,
+    tool: { category: "pickaxe", speedMultiplier: 4.0 },
+  },
+  [ITEM_STONE_AXE]: {
+    id: ITEM_STONE_AXE,
+    maxStack: 1,
+    tool: { category: "axe", speedMultiplier: 4.0 },
+  },
+  [ITEM_STONE_SHOVEL]: {
+    id: ITEM_STONE_SHOVEL,
+    maxStack: 1,
+    tool: { category: "shovel", speedMultiplier: 4.0 },
+  },
+  [ITEM_STONE_SWORD]: {
+    id: ITEM_STONE_SWORD,
+    maxStack: 1,
+    tool: { category: "sword", speedMultiplier: 2.0 },
+  },
+  [ITEM_STONE_HOE]: {
+    id: ITEM_STONE_HOE,
+    maxStack: 1,
+    tool: { category: "hoe", speedMultiplier: 1.0 },
+  },
+};
+
+export function getBlockDef(id: number): BlockDef | undefined {
+  return BLOCK_REGISTRY[id];
+}
+
+export function getItemDef(id: number): ItemDef | undefined {
+  return ITEM_REGISTRY[id];
+}
+
+export function isTorchBlock(blockType: number): boolean {
+  return blockType >= BLOCK_TORCH && blockType <= BLOCK_TORCH_NORTH;
+}
+
+export function isWaterBlock(blockType: number): boolean {
+  return (
+    blockType === BLOCK_WATER ||
+    (blockType >= BLOCK_WATER_FLOW_1 && blockType <= BLOCK_WATER_FALL)
+  );
+}
+
+export function getWaterSurfaceRatio(blockType: number): number {
+  if (blockType === BLOCK_WATER) return 0.875;
+  if (blockType === BLOCK_WATER_FALL) return 1.0;
+  if (blockType >= BLOCK_WATER_FLOW_1 && blockType <= BLOCK_WATER_FLOW_7) {
+    const level = blockType - BLOCK_WATER;
+    return Math.max(0.12, 0.875 - level * 0.105);
+  }
+  return 0.875;
+}
+
+export function isPlaceableItem(itemId: number): boolean {
+  return Boolean(BLOCK_REGISTRY[itemId]?.placeable);
+}
+
+export function isToolItem(itemId: number): boolean {
+  return Boolean(ITEM_REGISTRY[itemId]?.tool);
+}
+
+export function getMaxStackSize(itemId: number): number {
+  return ITEM_REGISTRY[itemId]?.maxStack ?? 64;
+}
+
+export function getBlockBreakTime(blockType: number): number {
+  return BLOCK_REGISTRY[blockType]?.breakTime ?? 1.0;
+}
+
+export function getMiningSpeedMultiplier(
+  heldItemId: number | undefined,
+  blockType: number,
+): number {
+  if (!heldItemId) return 1;
+  const block = BLOCK_REGISTRY[blockType];
+  const tool = ITEM_REGISTRY[heldItemId]?.tool;
+  if (!block || !tool) return 1;
+  return tool.category === block.preferredTool ? tool.speedMultiplier : 1;
+}
+
+export function getBlockDropId(blockType: number): number {
+  const def = BLOCK_REGISTRY[blockType];
+  if (!def) return blockType;
+  return def.dropId !== undefined ? def.dropId : blockType;
+}
+
+export function getBlockSoundCategory(blockType: number): SoundCategory {
+  return BLOCK_REGISTRY[blockType]?.sound ?? "stone";
+}

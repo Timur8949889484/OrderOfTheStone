@@ -1,8 +1,8 @@
+import { CHUNK_SIZE } from "../utils/constants";
 import { blockStore } from "./blockStore";
 
 export const chunkDataStore = new Map<string, Uint8Array>();
 
-const CHUNK_SIZE = 10;
 const LIGHT_PAD = 12;
 const W = CHUNK_SIZE + LIGHT_PAD * 2;
 const D = CHUNK_SIZE + LIGHT_PAD * 2;

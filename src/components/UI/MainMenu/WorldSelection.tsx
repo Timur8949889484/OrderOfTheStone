@@ -3,9 +3,10 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../../utils/supabase";
 import { MAP_SIZE } from "../../../utils/constants";
 import type { World } from "./types";
+import type { Session } from "@supabase/supabase-js";
 
 interface WorldSelectionProps {
-  session: any;
+  session: Session | null;
   onPlay: (world: World, isNew: boolean) => void;
   onLogout: () => void;
 }

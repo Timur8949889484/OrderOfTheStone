@@ -1,42 +1,66 @@
 // src/components/UI/Hotbar/Hotbar.tsx
+import { useEffect, useRef, useState } from "react";
 import { useInventory } from "../../../hooks/useInventory";
-import { inventoryStore } from "../../../store/inventoryStore";
-import "./Hotbar.scss";
 import {
-  BLOCK_DIRT,
-  BLOCK_GRASS,
-  BLOCK_OAK_LEAVES,
-  BLOCK_OAK_LOG,
-  BLOCK_STONE,
-} from "../../../utils/constants";
+  inventoryStore,
+  TORCH_COOLDOWN_MS,
+} from "../../../store/inventoryStore";
+import { getBlockIconUrl } from "../../../utils/materials";
+import { IS_MOBILE, isTorchBlock } from "../../../utils/constants";
+import "./Hotbar.scss";
 
-const BASE_URL = import.meta.env.BASE_URL;
+interface HotbarProps {
+  onOpenInventory?: () => void;
+}
 
-const getTextureUrl = (blockType: number) => {
-  switch (blockType) {
-    case BLOCK_GRASS:
-      return `${BASE_URL}textures/dirt_grass/Grass_Block_(side_texture).webp`;
-    case BLOCK_DIRT:
-      return `${BASE_URL}textures/dirt_grass/Dirt_(texture).webp`;
-    case BLOCK_STONE:
-      return `${BASE_URL}textures/stone/Stone_(texture).webp`;
-    case BLOCK_OAK_LOG:
-      return `${BASE_URL}textures/oak_tree/Oak_Log_(texture).webp`;
-    case BLOCK_OAK_LEAVES:
-      return `${BASE_URL}textures/oak_tree/Oak_Leaves_(texture).webp`;
-    default:
-      return "";
-  }
-};
+export function Hotbar({ onOpenInventory }: HotbarProps) {
+  const { hotbarSlots, activeIndex, torchCooldownEnd } = useInventory();
+  const [, setIconTick] = useState(0);
+  const cooldownRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
-export function Hotbar() {
-  const { slots, activeIndex } = useInventory();
+  useEffect(() => {
+    const onIconsUpdated = () => setIconTick((t) => t + 1);
+    window.addEventListener("block-icons-updated", onIconsUpdated);
+    return () =>
+      window.removeEventListener("block-icons-updated", onIconsUpdated);
+  }, []);
+
+  useEffect(() => {
+    let rafId = 0;
+
+    const updateCooldownOverlays = () => {
+      const now = performance.now();
+      const remaining = Math.max(0, torchCooldownEnd - now);
+      const ratio = Math.min(1, remaining / TORCH_COOLDOWN_MS);
+
+      cooldownRefs.current.forEach((el) => {
+        if (ratio > 0) {
+          el.style.display = "block";
+          el.style.height = `${ratio * 100}%`;
+        } else {
+          el.style.display = "none";
+          el.style.height = "0%";
+        }
+      });
+
+      if (remaining > 0) {
+        rafId = requestAnimationFrame(updateCooldownOverlays);
+      }
+    };
+
+    updateCooldownOverlays();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [torchCooldownEnd, hotbarSlots]);
 
   return (
     <div className="hotbar-container">
       <div className="hotbar">
-        {slots.map((slot, index) => {
+        {hotbarSlots.map((slot, index) => {
           const isActive = index === activeIndex;
+          const isTorch = slot ? isTorchBlock(slot.blockType) : false;
+
           return (
             <div
               key={index}
@@ -49,11 +73,20 @@ export function Hotbar() {
               {slot && (
                 <>
                   <img
-                    src={getTextureUrl(slot.blockType)}
+                    src={getBlockIconUrl(slot.blockType)}
                     alt=""
                     className="slot-item"
                     draggable={false}
                   />
+                  {isTorch && (
+                    <div
+                      className="slot-cooldown"
+                      ref={(el) => {
+                        if (el) cooldownRefs.current.set(index, el);
+                        else cooldownRefs.current.delete(index);
+                      }}
+                    />
+                  )}
                   {slot.count > 1 && (
                     <span className="slot-count">{slot.count}</span>
                   )}
@@ -62,6 +95,18 @@ export function Hotbar() {
             </div>
           );
         })}
+
+        {IS_MOBILE && onOpenInventory && (
+          <div
+            className="hotbar-slot hotbar-inventory-btn"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onOpenInventory();
+            }}
+          >
+            •••
+          </div>
+        )}
       </div>
     </div>
   );

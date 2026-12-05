@@ -1,59 +1,444 @@
 import * as THREE from "three";
 import {
+  BLOCK_SIZE,
+  BLOCK_GRASS,
+  BLOCK_DIRT,
   BLOCK_STONE,
   BLOCK_OAK_LOG,
   BLOCK_OAK_LEAVES,
+  BLOCK_COBBLESTONE,
+  BLOCK_COAL_ORE,
+  BLOCK_IRON_ORE,
+  BLOCK_OAK_PLANKS,
+  BLOCK_SAND,
+  BLOCK_TORCH,
+  BLOCK_CRAFTING_TABLE,
+  BLOCK_WATER,
+  ITEM_COAL,
+  ITEM_STICK,
+  ITEM_WOODEN_PICKAXE,
+  ITEM_WOODEN_AXE,
+  ITEM_WOODEN_SHOVEL,
+  ITEM_WOODEN_SWORD,
+  ITEM_WOODEN_HOE,
+  ITEM_STONE_PICKAXE,
+  ITEM_STONE_AXE,
+  ITEM_STONE_SHOVEL,
+  ITEM_STONE_SWORD,
+  ITEM_STONE_HOE,
+  isTorchBlock,
+  isWaterBlock,
+  isPlaceableItem,
   FOG_START,
   FOG_END,
 } from "./constants";
 
 const textureLoader = new THREE.TextureLoader();
 const BASE_URL = import.meta.env.BASE_URL;
+const ATLAS_COLS = 4;
+const ATLAS_ROWS = 5;
 
-// ===============================================
-// НОВЫЙ ТУМАН: Глобальные переменные для шейдера
-// Теперь туман знает всё о градиенте неба!
-// ===============================================
 export const customFogUniforms = {
-  fogColor: { value: new THREE.Color("#87CEEB") }, // Цвет горизонта
-  skyTopColor: { value: new THREE.Color("#6ba8e6") }, // Цвет зенита
-  horizonHeight: { value: 0.35 }, // Высота горизонта
+  fogColor: { value: new THREE.Color("#87CEEB") },
+  skyTopColor: { value: new THREE.Color("#6ba8e6") },
+  skyLightColor: { value: new THREE.Color("#ffffff") },
+  horizonHeight: { value: 0.35 },
   fogNear: { value: FOG_START },
   fogFar: { value: FOG_END },
 };
 
-// ===============================================
-// 1. АТЛАС ДЛЯ МИРА
-// ===============================================
-export const atlasTexture = textureLoader.load(
-  `${BASE_URL}textures/atlas.webp`,
+const TEXTURE_URLS = {
+  grassSide: `${BASE_URL}textures/dirt_grass/Grass_Block_(side_texture).webp`,
+  dirt: `${BASE_URL}textures/dirt_grass/Dirt_(texture).webp`,
+  stone: `${BASE_URL}textures/stone/Stone_(texture).webp`,
+  oakLogSide: `${BASE_URL}textures/oak_tree/Oak_Log_(texture).webp`,
+  oakLogTop: `${BASE_URL}textures/oak_tree/Oak_Log_(top_texture).webp`,
+  oakLeaves: `${BASE_URL}textures/oak_tree/Oak_Leaves_(texture).webp`,
+  coalOre: `${BASE_URL}textures/Ores/Coal%20Ore/Coal_Ore_(texture).webp`,
+  ironOre: `${BASE_URL}textures/Ores/Iron%20Ore/Iron_Ore_(texture).webp`,
+  cobblestone: `${BASE_URL}textures/Cobblestone/Cobblestone_(texture).webp`,
+  sand: `${BASE_URL}textures/Sand/Sand_(texture).webp`,
+  planks: `${BASE_URL}textures/Planks/Oak-planks__texture_.webp`,
+  craftingTop: `${BASE_URL}textures/Crafting_table/Crafting_table_top_(texture).webp`,
+  craftingSide: `${BASE_URL}textures/Crafting_table/Crafting_table_side_(texture).webp`,
+  craftingSide1: `${BASE_URL}textures/Crafting_table/Crafting_table_side1_(texture).webp`,
+  craftingBottom: `${BASE_URL}textures/Crafting_table/Crafting_table_button_(texture).webp`,
+  torch: `${BASE_URL}textures/Torch/Torch_(texture).webp`,
+  coal: `${BASE_URL}textures/Coal/Coal_(texture).webp`,
+  stick: `${BASE_URL}textures/Stick/Stick_(texture).webp`,
+  woodenAxe: `${BASE_URL}textures/Instruments/Wooden/Wooden_axe_(texture).webp`,
+  woodenHoe: `${BASE_URL}textures/Instruments/Wooden/Wooden_hoe_(texture).webp`,
+  woodenPickaxe: `${BASE_URL}textures/Instruments/Wooden/Wooden_pickaxe_(texture).webp`,
+  woodenShovel: `${BASE_URL}textures/Instruments/Wooden/Wooden_shovel_(texture).webp`,
+  woodenSword: `${BASE_URL}textures/Instruments/Wooden/Wooden_sword_(texture).webp`,
+  stoneAxe: `${BASE_URL}textures/Instruments/Stone/Stone_axe(texture).webp`,
+  stoneHoe: `${BASE_URL}textures/Instruments/Stone/Stone_hoe_(texture).webp`,
+  stonePickaxe: `${BASE_URL}textures/Instruments/Stone/Stone_pickaxe(texture).webp`,
+  stoneShovel: `${BASE_URL}textures/Instruments/Stone/Stone_shovel(texture).webp`,
+  stoneSword: `${BASE_URL}textures/Instruments/Stone/Stone_sword(texture).webp`,
+} as const;
+
+// Слот 13: Пиксельное пламя факела
+const torchFlameCanvas = document.createElement("canvas");
+torchFlameCanvas.width = 16;
+torchFlameCanvas.height = 16;
+{
+  const ctx = torchFlameCanvas.getContext("2d")!;
+  ctx.fillStyle = "#ff8c00";
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = "#ffd000";
+  ctx.fillRect(0, 0, 8, 8);
+  ctx.fillRect(8, 8, 8, 8);
+  ctx.fillStyle = "#fff59e";
+  ctx.fillRect(0, 8, 8, 8);
+  ctx.fillRect(4, 4, 8, 4);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(4, 8, 8, 8);
+}
+
+// Слот 14: Боковая деревянная ручка факела
+const torchWoodSideCanvas = document.createElement("canvas");
+torchWoodSideCanvas.width = 16;
+torchWoodSideCanvas.height = 16;
+{
+  const ctx = torchWoodSideCanvas.getContext("2d")!;
+  ctx.fillStyle = "#6e5233";
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = "#856440";
+  ctx.fillRect(4, 0, 4, 12);
+  ctx.fillStyle = "#573f25";
+  ctx.fillRect(0, 0, 4, 16);
+  ctx.fillRect(12, 2, 4, 14);
+  ctx.fillStyle = "#45311c";
+  ctx.fillRect(0, 11, 16, 5);
+  ctx.fillStyle = "#362514";
+  ctx.fillRect(4, 13, 8, 3);
+}
+
+// Слот 15: Низ/верх деревянной ручки факела
+const torchWoodBottomCanvas = document.createElement("canvas");
+torchWoodBottomCanvas.width = 16;
+torchWoodBottomCanvas.height = 16;
+{
+  const ctx = torchWoodBottomCanvas.getContext("2d")!;
+  ctx.fillStyle = "#45311c";
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = "#5c4227";
+  ctx.fillRect(4, 4, 8, 8);
+  ctx.fillStyle = "#362514";
+  ctx.fillRect(0, 0, 4, 4);
+  ctx.fillRect(12, 12, 4, 4);
+}
+
+function makeNearestCanvasTexture(canvas: HTMLCanvasElement) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export const torchFlameTexture = makeNearestCanvasTexture(torchFlameCanvas);
+export const torchWoodSideTexture =
+  makeNearestCanvasTexture(torchWoodSideCanvas);
+export const torchWoodBottomTexture = makeNearestCanvasTexture(
+  torchWoodBottomCanvas,
 );
+
+// ===============================================
+// 1.1 ПРОЦЕДУРНАЯ ТЕКСТУРА ВОДЫ (16x16, 16 КАДРОВ)
+// ===============================================
+const WATER_SIZE = 16;
+const WATER_FRAME_COUNT = 16;
+const waterCanvas = document.createElement("canvas");
+waterCanvas.width = WATER_SIZE;
+waterCanvas.height = WATER_SIZE;
+const waterCtx = waterCanvas.getContext("2d")!;
+
+const waterFrames: ImageData[] = Array.from(
+  { length: WATER_FRAME_COUNT },
+  (_, frame) => {
+    const imgData = waterCtx.createImageData(WATER_SIZE, WATER_SIZE);
+    const data = imgData.data;
+    const TAU = Math.PI * 2;
+    const phase = (frame / WATER_FRAME_COUNT) * TAU;
+
+    for (let y = 0; y < WATER_SIZE; y++) {
+      for (let x = 0; x < WATER_SIZE; x++) {
+        const w1 = Math.sin(
+          (x / WATER_SIZE) * TAU + (y / WATER_SIZE) * TAU + phase,
+        );
+        const w2 = Math.sin(
+          (x / WATER_SIZE) * TAU - (y / WATER_SIZE) * TAU * 2 + phase,
+        );
+        const t = Math.max(0, Math.min(1, 0.5 + (w1 * 0.6 + w2 * 0.4) * 0.5));
+
+        const idx = (y * WATER_SIZE + x) * 4;
+        data[idx] = Math.round(46 + t * 18);
+        data[idx + 1] = Math.round(100 + t * 22);
+        data[idx + 2] = Math.round(214 + t * 22);
+        data[idx + 3] = 255;
+      }
+    }
+    return imgData;
+  },
+);
+
+waterCtx.putImageData(waterFrames[0], 0, 0);
+
+export const waterTexture = new THREE.CanvasTexture(waterCanvas);
+waterTexture.magFilter = THREE.NearestFilter;
+waterTexture.minFilter = THREE.NearestMipmapLinearFilter;
+waterTexture.generateMipmaps = true;
+waterTexture.anisotropy = 4;
+waterTexture.wrapS = THREE.RepeatWrapping;
+waterTexture.wrapT = THREE.RepeatWrapping;
+waterTexture.colorSpace = THREE.SRGBColorSpace;
+
+let currentWaterFrame = 0;
+export function updateWaterAnimation(timeSeconds: number) {
+  const nextFrame = Math.floor(timeSeconds * 6) % WATER_FRAME_COUNT;
+  if (nextFrame !== currentWaterFrame) {
+    currentWaterFrame = nextFrame;
+    waterCtx.putImageData(waterFrames[nextFrame], 0, 0);
+    waterTexture.needsUpdate = true;
+  }
+}
+
+// ===============================================
+// 1. ДИНАМИЧЕСКИЙ АТЛАС 4x5 С РАМКОЙ (PAD)
+// ===============================================
+const atlasCanvas = document.createElement("canvas");
+atlasCanvas.width = 128;
+atlasCanvas.height = 160;
+
+const scratchCanvas = document.createElement("canvas");
+scratchCanvas.width = 16;
+scratchCanvas.height = 16;
+
+export const atlasTexture = new THREE.CanvasTexture(atlasCanvas);
 atlasTexture.magFilter = THREE.NearestFilter;
 atlasTexture.minFilter = THREE.NearestMipmapLinearFilter;
 atlasTexture.generateMipmaps = true;
+atlasTexture.anisotropy = 4;
 atlasTexture.wrapS = THREE.ClampToEdgeWrapping;
 atlasTexture.wrapT = THREE.ClampToEdgeWrapping;
 atlasTexture.colorSpace = THREE.SRGBColorSpace;
 
+function loadImage(src: string, onLoad: () => void) {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = onLoad;
+  img.src = src;
+  return img;
+}
+
+const isLoaded = (img: HTMLImageElement) =>
+  img.complete && img.naturalWidth > 0;
+
+const atlasImg = loadImage(`${BASE_URL}textures/atlas.webp`, rebuildAtlas);
+
+const ATLAS_IMAGE_SLOTS: readonly [slot: number, img: HTMLImageElement][] = [
+  [7, loadImage(TEXTURE_URLS.craftingTop, rebuildAtlas)],
+  [8, loadImage(TEXTURE_URLS.coalOre, rebuildAtlas)],
+  [9, loadImage(TEXTURE_URLS.ironOre, rebuildAtlas)],
+  [10, loadImage(TEXTURE_URLS.cobblestone, rebuildAtlas)],
+  [11, loadImage(TEXTURE_URLS.planks, rebuildAtlas)],
+  [12, loadImage(TEXTURE_URLS.sand, rebuildAtlas)],
+  [16, loadImage(TEXTURE_URLS.craftingSide, rebuildAtlas)],
+  [17, loadImage(TEXTURE_URLS.craftingSide1, rebuildAtlas)],
+  [18, loadImage(TEXTURE_URLS.craftingBottom, rebuildAtlas)],
+];
+
+const ATLAS_CANVAS_SLOTS: readonly [slot: number, canvas: HTMLCanvasElement][] =
+  [
+    [13, torchFlameCanvas],
+    [14, torchWoodSideCanvas],
+    [15, torchWoodBottomCanvas],
+  ];
+
+function drawPaddedSlot(
+  ctx: CanvasRenderingContext2D,
+  source: HTMLImageElement | HTMLCanvasElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  slotIdx: number,
+  tileSize: number,
+  pad: number,
+  cellSize: number,
+) {
+  if (scratchCanvas.width !== tileSize || scratchCanvas.height !== tileSize) {
+    scratchCanvas.width = tileSize;
+    scratchCanvas.height = tileSize;
+  }
+  const sCtx = scratchCanvas.getContext("2d")!;
+  sCtx.imageSmoothingEnabled = false;
+  sCtx.clearRect(0, 0, tileSize, tileSize);
+  sCtx.drawImage(source, sx, sy, sw, sh, 0, 0, tileSize, tileSize);
+
+  const col = slotIdx % ATLAS_COLS;
+  const row = Math.floor(slotIdx / ATLAS_COLS);
+  const cx = col * cellSize;
+  const cy = row * cellSize;
+
+  ctx.drawImage(
+    scratchCanvas,
+    0,
+    0,
+    tileSize,
+    tileSize,
+    cx + pad,
+    cy + pad,
+    tileSize,
+    tileSize,
+  );
+  ctx.drawImage(scratchCanvas, 0, 0, 1, tileSize, cx, cy + pad, pad, tileSize);
+  ctx.drawImage(
+    scratchCanvas,
+    tileSize - 1,
+    0,
+    1,
+    tileSize,
+    cx + pad + tileSize,
+    cy + pad,
+    pad,
+    tileSize,
+  );
+  ctx.drawImage(scratchCanvas, 0, 0, tileSize, 1, cx + pad, cy, tileSize, pad);
+  ctx.drawImage(
+    scratchCanvas,
+    0,
+    tileSize - 1,
+    tileSize,
+    1,
+    cx + pad,
+    cy + pad + tileSize,
+    tileSize,
+    pad,
+  );
+
+  ctx.drawImage(scratchCanvas, 0, 0, 1, 1, cx, cy, pad, pad);
+  ctx.drawImage(
+    scratchCanvas,
+    tileSize - 1,
+    0,
+    1,
+    1,
+    cx + pad + tileSize,
+    cy,
+    pad,
+    pad,
+  );
+  ctx.drawImage(
+    scratchCanvas,
+    0,
+    tileSize - 1,
+    1,
+    1,
+    cx,
+    cy + pad + tileSize,
+    pad,
+    pad,
+  );
+  ctx.drawImage(
+    scratchCanvas,
+    tileSize - 1,
+    tileSize - 1,
+    1,
+    1,
+    cx + pad + tileSize,
+    cy + pad + tileSize,
+    pad,
+    pad,
+  );
+}
+
+function rebuildAtlas() {
+  const tileSize = isLoaded(atlasImg) ? atlasImg.width : 16;
+  const pad = Math.floor(tileSize / 2);
+  const cellSize = tileSize + pad * 2;
+
+  atlasCanvas.width = cellSize * ATLAS_COLS;
+  atlasCanvas.height = cellSize * ATLAS_ROWS;
+
+  const ctx = atlasCanvas.getContext("2d")!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#7f7f7f";
+  ctx.fillRect(0, 0, atlasCanvas.width, atlasCanvas.height);
+
+  if (isLoaded(atlasImg)) {
+    for (let i = 0; i < 7; i++) {
+      if (i === 6) {
+        const col = i % ATLAS_COLS;
+        const row = Math.floor(i / ATLAS_COLS);
+        ctx.clearRect(col * cellSize, row * cellSize, cellSize, cellSize);
+      }
+      drawPaddedSlot(
+        ctx,
+        atlasImg,
+        0,
+        i * tileSize,
+        tileSize,
+        tileSize,
+        i,
+        tileSize,
+        pad,
+        cellSize,
+      );
+    }
+  }
+
+  for (const [slot, img] of ATLAS_IMAGE_SLOTS) {
+    if (!isLoaded(img)) continue;
+    drawPaddedSlot(
+      ctx,
+      img,
+      0,
+      0,
+      img.width,
+      img.height,
+      slot,
+      tileSize,
+      pad,
+      cellSize,
+    );
+  }
+
+  for (const [slot, canvas] of ATLAS_CANVAS_SLOTS) {
+    drawPaddedSlot(ctx, canvas, 0, 0, 16, 16, slot, tileSize, pad, cellSize);
+  }
+
+  atlasTexture.needsUpdate = true;
+}
+
 // ===============================================
-// 2. ИДЕАЛЬНЫЙ МЯГКИЙ ШЕЙДЕР + ТУМАН-ХАМЕЛЕОН
+// 2. ШЕЙДЕР + ОГРАНИЧЕНИЕ МИПМАП-УРОВНЯ + ТУМАН-ХАМЕЛЕОН
 // ===============================================
 function applyCustomColors(
   shader: Parameters<NonNullable<THREE.Material["onBeforeCompile"]>>[0],
 ) {
-  // Прокидываем данные о небе в шейдер блоков
   shader.uniforms.customFogColor = customFogUniforms.fogColor;
   shader.uniforms.customSkyTopColor = customFogUniforms.skyTopColor;
+  shader.uniforms.customSkyLightColor = customFogUniforms.skyLightColor;
   shader.uniforms.customHorizonHeight = customFogUniforms.horizonHeight;
   shader.uniforms.customFogNear = customFogUniforms.fogNear;
   shader.uniforms.customFogFar = customFogUniforms.fogFar;
 
-  // ИСПРАВЛЕНИЕ ЗАТЕМНЕНИЯ ЛИСТВЫ
   shader.fragmentShader = shader.fragmentShader.replace(
     "#include <map_fragment>",
     `
     #ifdef USE_MAP
-      vec4 texelColor = texture2D( map, vMapUv );
+      vec2 uvDx = dFdx( vMapUv );
+      vec2 uvDy = dFdy( vMapUv );
+      float maxGrad = 0.04;
+      float lenDx = length( uvDx );
+      float lenDy = length( uvDy );
+      if ( lenDx > maxGrad ) uvDx *= maxGrad / lenDx;
+      if ( lenDy > maxGrad ) uvDy *= maxGrad / lenDy;
+
+      vec4 texelColor = textureGrad( map, vMapUv, uvDx, uvDy );
       if (texelColor.a > 0.0) {
         texelColor.rgb /= texelColor.a;
       }
@@ -63,6 +448,8 @@ function applyCustomColors(
   );
 
   shader.vertexShader = `
+    attribute vec2 aLight;
+    varying vec2 vBlockSkyLight;
     varying float vRadialDistance;
     varying vec3 vWorldPos;
     ${shader.vertexShader}
@@ -70,9 +457,8 @@ function applyCustomColors(
     "#include <project_vertex>",
     `
     #include <project_vertex>
-    // Радиальная дистанция от камеры до блока
+    vBlockSkyLight = aLight;
     vRadialDistance = length(mvPosition.xyz);
-    // Точная мировая позиция пикселя (нужна для расчета градиента неба)
     vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `,
   );
@@ -80,36 +466,39 @@ function applyCustomColors(
   shader.fragmentShader = `
     uniform vec3 customFogColor;
     uniform vec3 customSkyTopColor;
+    uniform vec3 customSkyLightColor;
     uniform float customHorizonHeight;
     uniform float customFogNear;
     uniform float customFogFar;
 
+    varying vec2 vBlockSkyLight;
     varying float vRadialDistance;
     varying vec3 vWorldPos;
     ${shader.fragmentShader}
-  `.replace(
-    "#include <dithering_fragment>",
-    `
-    #include <dithering_fragment>
-
-    // 1. Вычисляем точный вектор взгляда от глаз камеры к этому пикселю
-    vec3 viewDir = normalize(vWorldPos - cameraPosition);
-
-    // 2. Повторяем математику купола неба из DayNightCycle!
-    float h = viewDir.y;
-    float t = smoothstep(-0.05, customHorizonHeight, h);
-    
-    // 3. Вычисляем ИДЕАЛЬНЫЙ цвет неба, который находится прямо за этим пикселем
-    vec3 exactSkyColor = mix(customFogColor, customSkyTopColor, t);
-
-    // 4. Считаем классическую силу тумана
-    float fogFactor = (vRadialDistance - customFogNear) / (customFogFar - customFogNear);
-    fogFactor = clamp(fogFactor, 0.0, 1.0);
-
-    // 5. Растворяем блок в его персональном цвете неба
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, exactSkyColor, fogFactor);
-    `,
-  );
+  `
+    .replace(
+      "#include <color_fragment>",
+      `
+      #include <color_fragment>
+      vec3 skyAmbient = vec3(0.06, 0.06, 0.07);
+      vec3 skyContrib = mix(skyAmbient, customSkyLightColor, vBlockSkyLight.x);
+      vec3 torchGlow = vec3(0.96, 0.76, 0.50) * vBlockSkyLight.y;
+      diffuseColor.rgb *= max(skyContrib, torchGlow);
+      `,
+    )
+    .replace(
+      "#include <dithering_fragment>",
+      `
+      #include <dithering_fragment>
+      vec3 viewDir = normalize(vWorldPos - cameraPosition);
+      float h = viewDir.y;
+      float t = smoothstep(-0.05, customHorizonHeight, h);
+      vec3 exactSkyColor = mix(customFogColor, customSkyTopColor, t);
+      float fogFactor = (vRadialDistance - customFogNear) / (customFogFar - customFogNear);
+      fogFactor = clamp(fogFactor, 0.0, 1.0);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, exactSkyColor, fogFactor);
+      `,
+    );
 }
 
 export const atlasMaterial = new THREE.MeshBasicMaterial({
@@ -122,12 +511,29 @@ export const atlasMaterial = new THREE.MeshBasicMaterial({
 });
 
 atlasMaterial.onBeforeCompile = applyCustomColors;
-atlasMaterial.customProgramCacheKey = () => "minecraft_chameleon_fog";
+atlasMaterial.customProgramCacheKey = () => "minecraft_chameleon_fog_padded_v4";
 
-export const globalBlockGeometry = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+export const waterMaterial = new THREE.MeshBasicMaterial({
+  map: waterTexture,
+  vertexColors: true,
+  transparent: true,
+  opacity: 0.78,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  fog: false,
+});
+
+waterMaterial.onBeforeCompile = applyCustomColors;
+waterMaterial.customProgramCacheKey = () => "minecraft_water_fog_v1";
+
+export const globalBlockGeometry = new THREE.BoxGeometry(
+  BLOCK_SIZE,
+  BLOCK_SIZE,
+  BLOCK_SIZE,
+);
 
 // ===============================================
-// 3. ТЕКСТУРЫ ДЛЯ ЧАСТИЦ
+// 3. ТЕКСТУРЫ ДЛЯ ЧАСТИЦ, ДРОПА И ХОТБАРА
 // ===============================================
 function loadParticleTexture(path: string) {
   const tex = textureLoader.load(path);
@@ -137,62 +543,470 @@ function loadParticleTexture(path: string) {
   return tex;
 }
 
-// В src/utils/materials.ts найди блок "ТЕКСТУРЫ ДЛЯ ЧАСТИЦ" и сделай так:
+export const dirtTexture = loadParticleTexture(TEXTURE_URLS.dirt);
+export const stoneTexture = loadParticleTexture(TEXTURE_URLS.stone);
+export const oakLogSideTexture = loadParticleTexture(TEXTURE_URLS.oakLogSide);
+export const oakLeavesTexture = loadParticleTexture(TEXTURE_URLS.oakLeaves);
+export const oakLogTopTexture = loadParticleTexture(TEXTURE_URLS.oakLogTop);
+export const cobbleTexture = loadParticleTexture(TEXTURE_URLS.cobblestone);
+export const coalOreTexture = loadParticleTexture(TEXTURE_URLS.coalOre);
+export const ironOreTexture = loadParticleTexture(TEXTURE_URLS.ironOre);
+export const planksTexture = loadParticleTexture(TEXTURE_URLS.planks);
+export const sandTexture = loadParticleTexture(TEXTURE_URLS.sand);
+export const craftingTableTopTexture = loadParticleTexture(
+  TEXTURE_URLS.craftingTop,
+);
+export const craftingTableSideTexture = loadParticleTexture(
+  TEXTURE_URLS.craftingSide,
+);
+export const craftingTableSide1Texture = loadParticleTexture(
+  TEXTURE_URLS.craftingSide1,
+);
+export const craftingTableBottomTexture = loadParticleTexture(
+  TEXTURE_URLS.craftingBottom,
+);
+export const torchTexture = loadParticleTexture(TEXTURE_URLS.torch);
+export const coalTexture = loadParticleTexture(TEXTURE_URLS.coal);
+export const stickTexture = loadParticleTexture(TEXTURE_URLS.stick);
 
-export const dirtTexture = loadParticleTexture(
-  `${BASE_URL}textures/dirt_grass/Dirt_(texture).webp`,
-);
-export const stoneTexture = loadParticleTexture(
-  `${BASE_URL}textures/stone/Stone_(texture).webp`,
-);
-export const oakLogSideTexture = loadParticleTexture(
-  `${BASE_URL}textures/oak_tree/Oak_Log_(texture).webp`,
-);
-export const oakLeavesTexture = loadParticleTexture(
-  `${BASE_URL}textures/oak_tree/Oak_Leaves_(texture).webp`,
-);
-
-// НОВОЕ: Текстура спила бревна
-export const oakLogTopTexture = loadParticleTexture(
-  `${BASE_URL}textures/oak_tree/Oak_Log_(top_texture).webp`,
-);
+const BLOCK_AND_ITEM_TEXTURES: Record<number, THREE.Texture> = {
+  [BLOCK_DIRT]: dirtTexture,
+  [BLOCK_STONE]: stoneTexture,
+  [BLOCK_OAK_LOG]: oakLogSideTexture,
+  [BLOCK_OAK_LEAVES]: oakLeavesTexture,
+  [BLOCK_COBBLESTONE]: cobbleTexture,
+  [BLOCK_COAL_ORE]: coalOreTexture,
+  [BLOCK_IRON_ORE]: ironOreTexture,
+  [BLOCK_OAK_PLANKS]: planksTexture,
+  [BLOCK_SAND]: sandTexture,
+  [BLOCK_CRAFTING_TABLE]: craftingTableSideTexture,
+  [ITEM_COAL]: coalTexture,
+  [ITEM_STICK]: stickTexture,
+  [ITEM_WOODEN_PICKAXE]: loadParticleTexture(TEXTURE_URLS.woodenPickaxe),
+  [ITEM_WOODEN_AXE]: loadParticleTexture(TEXTURE_URLS.woodenAxe),
+  [ITEM_WOODEN_SHOVEL]: loadParticleTexture(TEXTURE_URLS.woodenShovel),
+  [ITEM_WOODEN_SWORD]: loadParticleTexture(TEXTURE_URLS.woodenSword),
+  [ITEM_WOODEN_HOE]: loadParticleTexture(TEXTURE_URLS.woodenHoe),
+  [ITEM_STONE_PICKAXE]: loadParticleTexture(TEXTURE_URLS.stonePickaxe),
+  [ITEM_STONE_AXE]: loadParticleTexture(TEXTURE_URLS.stoneAxe),
+  [ITEM_STONE_SHOVEL]: loadParticleTexture(TEXTURE_URLS.stoneShovel),
+  [ITEM_STONE_SWORD]: loadParticleTexture(TEXTURE_URLS.stoneSword),
+  [ITEM_STONE_HOE]: loadParticleTexture(TEXTURE_URLS.stoneHoe),
+};
 
 export function getBlockTexture(blockType: number): THREE.Texture {
-  if (blockType === BLOCK_STONE) return stoneTexture;
-  if (blockType === BLOCK_OAK_LOG) return oakLogSideTexture;
-  if (blockType === BLOCK_OAK_LEAVES) return oakLeavesTexture;
-  return dirtTexture;
+  if (isTorchBlock(blockType)) return torchTexture;
+  if (isWaterBlock(blockType)) return waterTexture;
+  return BLOCK_AND_ITEM_TEXTURES[blockType] ?? dirtTexture;
 }
 
-// НОВОЕ: Кэш и функция для выдачи массива материалов 3D-предмету
+const iconUrlCache: Record<number, string> = {
+  [BLOCK_GRASS]: TEXTURE_URLS.grassSide,
+  [BLOCK_DIRT]: TEXTURE_URLS.dirt,
+  [BLOCK_STONE]: TEXTURE_URLS.stone,
+  [BLOCK_OAK_LOG]: TEXTURE_URLS.oakLogSide,
+  [BLOCK_OAK_LEAVES]: TEXTURE_URLS.oakLeaves,
+  [BLOCK_COBBLESTONE]: TEXTURE_URLS.cobblestone,
+  [BLOCK_COAL_ORE]: TEXTURE_URLS.coalOre,
+  [BLOCK_IRON_ORE]: TEXTURE_URLS.ironOre,
+  [BLOCK_OAK_PLANKS]: TEXTURE_URLS.planks,
+  [BLOCK_SAND]: TEXTURE_URLS.sand,
+  [BLOCK_TORCH]: TEXTURE_URLS.torch,
+  [BLOCK_CRAFTING_TABLE]: TEXTURE_URLS.craftingTop,
+  [ITEM_COAL]: TEXTURE_URLS.coal,
+  [ITEM_STICK]: TEXTURE_URLS.stick,
+  [ITEM_WOODEN_PICKAXE]: TEXTURE_URLS.woodenPickaxe,
+  [ITEM_WOODEN_AXE]: TEXTURE_URLS.woodenAxe,
+  [ITEM_WOODEN_SHOVEL]: TEXTURE_URLS.woodenShovel,
+  [ITEM_WOODEN_SWORD]: TEXTURE_URLS.woodenSword,
+  [ITEM_WOODEN_HOE]: TEXTURE_URLS.woodenHoe,
+  [ITEM_STONE_PICKAXE]: TEXTURE_URLS.stonePickaxe,
+  [ITEM_STONE_AXE]: TEXTURE_URLS.stoneAxe,
+  [ITEM_STONE_SHOVEL]: TEXTURE_URLS.stoneShovel,
+  [ITEM_STONE_SWORD]: TEXTURE_URLS.stoneSword,
+  [ITEM_STONE_HOE]: TEXTURE_URLS.stoneHoe,
+  [BLOCK_WATER]: waterCanvas.toDataURL(),
+};
+
+const torchIconImg = new Image();
+torchIconImg.crossOrigin = "anonymous";
+torchIconImg.onload = () => {
+  const w = torchIconImg.naturalWidth;
+  const h = torchIconImg.naturalHeight;
+  if (!w || !h) return;
+
+  try {
+    const tmp = document.createElement("canvas");
+    tmp.width = w;
+    tmp.height = h;
+    const tCtx = tmp.getContext("2d");
+    if (!tCtx) return;
+    tCtx.drawImage(torchIconImg, 0, 0);
+
+    const pixels = tCtx.getImageData(0, 0, w, h).data;
+    let minX = w,
+      minY = h,
+      maxX = -1,
+      maxY = -1;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (pixels[(y * w + x) * 4 + 3] > 10) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX >= minX && maxY >= minY) {
+      const cropW = maxX - minX + 1;
+      const cropH = maxY - minY + 1;
+      const side = Math.ceil(Math.max(cropW, cropH) * 1.15);
+
+      const out = document.createElement("canvas");
+      out.width = side;
+      out.height = side;
+      const oCtx = out.getContext("2d")!;
+      oCtx.imageSmoothingEnabled = false;
+      const dx = Math.floor((side - cropW) / 2);
+      const dy = Math.floor((side - cropH) / 2);
+      oCtx.drawImage(tmp, minX, minY, cropW, cropH, dx, dy, cropW, cropH);
+
+      iconUrlCache[BLOCK_TORCH] = out.toDataURL();
+      window.dispatchEvent(new CustomEvent("block-icons-updated"));
+    }
+  } catch {
+    // Оставляем исходный URL при ошибке чтения пикселей
+  }
+};
+torchIconImg.src = TEXTURE_URLS.torch;
+
+export function getBlockIconUrl(blockType: number): string {
+  if (isTorchBlock(blockType)) return iconUrlCache[BLOCK_TORCH];
+  return iconUrlCache[blockType] ?? "";
+}
+
+type FaceTextures6 = readonly [
+  THREE.Texture,
+  THREE.Texture,
+  THREE.Texture,
+  THREE.Texture,
+  THREE.Texture,
+  THREE.Texture,
+];
+
+const TORCH_DROP_TEXTURES: FaceTextures6 = [
+  torchWoodSideTexture,
+  torchWoodSideTexture,
+  torchFlameTexture,
+  torchWoodBottomTexture,
+  torchWoodSideTexture,
+  torchWoodSideTexture,
+];
+
+const MULTI_FACE_DROP_TEXTURES: Record<number, FaceTextures6> = {
+  [BLOCK_CRAFTING_TABLE]: [
+    craftingTableSideTexture,
+    craftingTableSideTexture,
+    craftingTableTopTexture,
+    craftingTableBottomTexture,
+    craftingTableSide1Texture,
+    craftingTableSide1Texture,
+  ],
+  [BLOCK_OAK_LOG]: [
+    oakLogSideTexture,
+    oakLogSideTexture,
+    oakLogTopTexture,
+    oakLogTopTexture,
+    oakLogSideTexture,
+    oakLogSideTexture,
+  ],
+};
+
 const droppedItemMaterialsCache: Record<
   number,
   THREE.Material | THREE.Material[]
 > = {};
 
-export function getDroppedItemMaterials(blockType: number) {
-  if (droppedItemMaterialsCache[blockType])
+export function getDroppedItemMaterials(
+  blockType: number,
+): THREE.Material | THREE.Material[] {
+  if (droppedItemMaterialsCache[blockType]) {
     return droppedItemMaterialsCache[blockType];
+  }
 
-  if (blockType === BLOCK_OAK_LOG) {
-    // Для бревна возвращаем массив из 6 граней (Право, Лево, Верх, Низ, Перед, Зад)
-    droppedItemMaterialsCache[blockType] = [
-      new THREE.MeshBasicMaterial({ map: oakLogSideTexture }),
-      new THREE.MeshBasicMaterial({ map: oakLogSideTexture }),
-      new THREE.MeshBasicMaterial({ map: oakLogTopTexture }), // Верх - спил
-      new THREE.MeshBasicMaterial({ map: oakLogTopTexture }), // Низ - спил
-      new THREE.MeshBasicMaterial({ map: oakLogSideTexture }),
-      new THREE.MeshBasicMaterial({ map: oakLogSideTexture }),
-    ];
+  const faceTextures = isTorchBlock(blockType)
+    ? TORCH_DROP_TEXTURES
+    : MULTI_FACE_DROP_TEXTURES[blockType];
+
+  if (faceTextures) {
+    droppedItemMaterialsCache[blockType] = faceTextures.map(
+      (map) => new THREE.MeshBasicMaterial({ map }),
+    );
   } else {
-    // Для остальных блоков — один материал на все стороны
     const tex = getBlockTexture(blockType);
+    const isFlatItem = !isPlaceableItem(blockType);
     droppedItemMaterialsCache[blockType] = new THREE.MeshBasicMaterial({
       map: tex,
+      alphaTest: isFlatItem ? 0.5 : 0,
+      vertexColors: isFlatItem,
     });
   }
 
   return droppedItemMaterialsCache[blockType];
+}
+
+// ===============================================
+// 4. ОБЪЁМНАЯ 3D-ГЕОМЕТРИЯ ДЛЯ ВЫБРОШЕННЫХ ПРЕДМЕТОВ
+// ===============================================
+const blockDropGeo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
+const torchDropGeo = new THREE.BoxGeometry(0.11, 0.42, 0.11);
+const fallbackItemGeo = new THREE.BoxGeometry(0.45, 0.45, 0.04);
+const extrudedGeoCache: Record<number, THREE.BufferGeometry> = {};
+const extrudedScratch = document.createElement("canvas");
+
+function buildExtrudedItemGeometry(
+  img: HTMLImageElement,
+): THREE.BufferGeometry {
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  if (!w || !h) return fallbackItemGeo;
+
+  const gridSize = w === 32 || w === 64 ? 32 : 16;
+
+  extrudedScratch.width = w;
+  extrudedScratch.height = h;
+  const ctx = extrudedScratch.getContext("2d");
+  if (!ctx) return fallbackItemGeo;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+
+  let pixels: Uint8ClampedArray;
+  try {
+    pixels = ctx.getImageData(0, 0, w, h).data;
+  } catch {
+    return fallbackItemGeo;
+  }
+
+  const solid = new Uint8Array(gridSize * gridSize);
+  let minX = gridSize,
+    maxX = -1,
+    minY = gridSize,
+    maxY = -1;
+
+  for (let py = 0; py < gridSize; py++) {
+    const sy = Math.min(h - 1, Math.floor(((py + 0.5) / gridSize) * h));
+    for (let px = 0; px < gridSize; px++) {
+      const sx = Math.min(w - 1, Math.floor(((px + 0.5) / gridSize) * w));
+      const alpha = pixels[(sy * w + sx) * 4 + 3];
+      if (alpha > 128) {
+        solid[py * gridSize + px] = 1;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) return fallbackItemGeo;
+
+  const cropW = maxX - minX + 1;
+  const cropH = maxY - minY + 1;
+  const centerX = (minX + maxX + 1) / 2;
+  const centerY = (minY + maxY + 1) / 2;
+  const scale = 0.54 / Math.max(cropW, cropH);
+  const halfZ = 0.022;
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  const isOpaque = (px: number, py: number) =>
+    px >= 0 &&
+    px < gridSize &&
+    py >= 0 &&
+    py < gridSize &&
+    solid[py * gridSize + px] === 1;
+
+  const pushQuad = (
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    p3: [number, number, number],
+    norm: [number, number, number],
+    uv0: [number, number],
+    uv1: [number, number],
+    uv2: [number, number],
+    uv3: [number, number],
+    shade: number,
+  ) => {
+    const vOffset = positions.length / 3;
+    positions.push(...p0, ...p1, ...p2, ...p3);
+    normals.push(...norm, ...norm, ...norm, ...norm);
+    uvs.push(...uv0, ...uv1, ...uv2, ...uv3);
+    colors.push(
+      shade,
+      shade,
+      shade,
+      shade,
+      shade,
+      shade,
+      shade,
+      shade,
+      shade,
+      shade,
+      shade,
+      shade,
+    );
+    indices.push(
+      vOffset,
+      vOffset + 1,
+      vOffset + 2,
+      vOffset,
+      vOffset + 2,
+      vOffset + 3,
+    );
+  };
+
+  for (let py = minY; py <= maxY; py++) {
+    for (let px = minX; px <= maxX; px++) {
+      if (!isOpaque(px, py)) continue;
+
+      const x0 = (px - centerX) * scale;
+      const x1 = (px + 1 - centerX) * scale;
+      const y1 = (centerY - py) * scale;
+      const y0 = (centerY - (py + 1)) * scale;
+
+      const u0 = px / gridSize;
+      const u1 = (px + 1) / gridSize;
+      const vTop = 1.0 - py / gridSize;
+      const vBottom = 1.0 - (py + 1) / gridSize;
+
+      const uMid = (px + 0.5) / gridSize;
+      const vMid = 1.0 - (py + 0.5) / gridSize;
+      const midUV: [number, number] = [uMid, vMid];
+
+      pushQuad(
+        [x0, y0, halfZ],
+        [x1, y0, halfZ],
+        [x1, y1, halfZ],
+        [x0, y1, halfZ],
+        [0, 0, 1],
+        [u0, vBottom],
+        [u1, vBottom],
+        [u1, vTop],
+        [u0, vTop],
+        1.0,
+      );
+
+      pushQuad(
+        [x1, y0, -halfZ],
+        [x0, y0, -halfZ],
+        [x0, y1, -halfZ],
+        [x1, y1, -halfZ],
+        [0, 0, -1],
+        [u1, vBottom],
+        [u0, vBottom],
+        [u0, vTop],
+        [u1, vTop],
+        0.95,
+      );
+
+      if (!isOpaque(px - 1, py)) {
+        pushQuad(
+          [x0, y0, -halfZ],
+          [x0, y0, halfZ],
+          [x0, y1, halfZ],
+          [x0, y1, -halfZ],
+          [-1, 0, 0],
+          midUV,
+          midUV,
+          midUV,
+          midUV,
+          0.78,
+        );
+      }
+      if (!isOpaque(px + 1, py)) {
+        pushQuad(
+          [x1, y0, halfZ],
+          [x1, y0, -halfZ],
+          [x1, y1, -halfZ],
+          [x1, y1, halfZ],
+          [1, 0, 0],
+          midUV,
+          midUV,
+          midUV,
+          midUV,
+          0.78,
+        );
+      }
+      if (!isOpaque(px, py - 1)) {
+        pushQuad(
+          [x0, y1, halfZ],
+          [x1, y1, halfZ],
+          [x1, y1, -halfZ],
+          [x0, y1, -halfZ],
+          [0, 1, 0],
+          midUV,
+          midUV,
+          midUV,
+          midUV,
+          0.9,
+        );
+      }
+      if (!isOpaque(px, py + 1)) {
+        pushQuad(
+          [x0, y0, -halfZ],
+          [x1, y0, -halfZ],
+          [x1, y0, halfZ],
+          [x0, y0, halfZ],
+          [0, -1, 0],
+          midUV,
+          midUV,
+          midUV,
+          midUV,
+          0.68,
+        );
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  return geo;
+}
+
+export function getDroppedItemGeometry(
+  blockType: number,
+  onReady?: () => void,
+): THREE.BufferGeometry {
+  if (isTorchBlock(blockType)) return torchDropGeo;
+  if (isPlaceableItem(blockType)) return blockDropGeo;
+
+  if (extrudedGeoCache[blockType]) return extrudedGeoCache[blockType];
+
+  const tex = getBlockTexture(blockType);
+  const img = tex.image as HTMLImageElement | undefined;
+  if (img && img.complete && (img.naturalWidth || img.width) > 0) {
+    extrudedGeoCache[blockType] = buildExtrudedItemGeometry(img);
+    return extrudedGeoCache[blockType];
+  }
+
+  if (img && onReady) {
+    img.addEventListener("load", onReady, { once: true });
+  }
+
+  return fallbackItemGeo;
 }
 
 export const crackMaterials = Array.from({ length: 10 }).map((_, stage) => {

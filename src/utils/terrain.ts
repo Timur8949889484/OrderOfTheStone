@@ -1,6 +1,4 @@
-// src/utils/terrain.ts
-import { createNoise2D } from "simplex-noise";
-
+import { createNoise2D, createNoise3D } from "simplex-noise";
 import alea from "alea";
 import {
   BLOCK_AIR,
@@ -9,36 +7,186 @@ import {
   BLOCK_STONE,
   BLOCK_OAK_LOG,
   BLOCK_OAK_LEAVES,
+  BLOCK_COAL_ORE,
+  BLOCK_IRON_ORE,
   STONE_DEPTH,
+  WATER_LEVEL,
 } from "./constants";
 
+let currentWorldSeed = "default_seed";
+let isTerrainInitialized = false;
 let noise2D = createNoise2D();
+let riverNoiseA = createNoise2D();
+let waterDetailNoise = createNoise2D();
+let caveNoiseA = createNoise3D();
+let caveNoiseB = createNoise3D();
+let cavernNoise = createNoise3D();
+let coalNoise = createNoise3D();
+let ironNoise = createNoise3D();
 const heightCache = new Map<string, number>();
 
+interface LakeData {
+  cx: number;
+  cz: number;
+  radius: number;
+  depth: number;
+}
+const LAKE_CELL_SIZE = 200;
+const lakeCache = new Map<string, LakeData | null>();
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 export function initTerrainSeed(seed: string) {
+  if (isTerrainInitialized && seed === currentWorldSeed) return;
+
+  currentWorldSeed = seed;
+  isTerrainInitialized = true;
+
   const prng = alea(seed);
   noise2D = createNoise2D(prng);
+  riverNoiseA = createNoise2D(alea(`${seed}_river_a`));
+  waterDetailNoise = createNoise2D(alea(`${seed}_water_detail`));
+  caveNoiseA = createNoise3D(alea(`${seed}_cave_a`));
+  caveNoiseB = createNoise3D(alea(`${seed}_cave_b`));
+  cavernNoise = createNoise3D(alea(`${seed}_cavern`));
+  coalNoise = createNoise3D(alea(`${seed}_coal`));
+  ironNoise = createNoise3D(alea(`${seed}_iron`));
+
   heightCache.clear();
+  lakeCache.clear();
+  burrowCache.clear(); // <-- добавить
+  yggCache.clear(); // <-- добавить
+}
+
+function getBaseLandHeight(worldX: number, worldZ: number): number {
+  const scale = 0.01;
+  const rawNoise = noise2D(worldX * scale, worldZ * scale);
+  const normalizedNoise = (rawNoise + 1) / 2;
+  const shapedNoise = Math.pow(normalizedNoise, 2.5);
+  return shapedNoise * 19 + 5.0;
+}
+
+function getLakeInCell(cellX: number, cellZ: number): LakeData | null {
+  const key = `${cellX}_${cellZ}`;
+  if (lakeCache.has(key)) return lakeCache.get(key)!;
+
+  const prng = alea(`${currentWorldSeed}_lake_${cellX}_${cellZ}`);
+
+  if (prng() > 0.65) {
+    lakeCache.set(key, null);
+    return null;
+  }
+
+  const margin = 45;
+  const cx =
+    cellX * LAKE_CELL_SIZE +
+    margin +
+    Math.floor(prng() * (LAKE_CELL_SIZE - margin * 2));
+  const cz =
+    cellZ * LAKE_CELL_SIZE +
+    margin +
+    Math.floor(prng() * (LAKE_CELL_SIZE - margin * 2));
+
+  if (getBaseLandHeight(cx, cz) > 12.0) {
+    lakeCache.set(key, null);
+    return null;
+  }
+
+  const isLarge = prng() > 0.55;
+  const radius = isLarge ? 50 + prng() * 22 : 30 + prng() * 12;
+  // На 3–4+ блока глубже: средние ~8.5–10 блоков, крупные ~10.5–13 блоков
+  const depth = isLarge ? 10.5 + prng() * 2.5 : 8.5 + prng() * 1.5;
+
+  const data: LakeData = { cx, cz, radius, depth };
+  lakeCache.set(key, data);
+  return data;
 }
 
 export function getSurfaceHeight(worldX: number, worldZ: number): number {
   const cacheKey = `${Math.floor(worldX)}_${Math.floor(worldZ)}`;
   if (heightCache.has(cacheKey)) return heightCache.get(cacheKey)!;
 
-  const scale = 0.01;
-  const rawNoise = noise2D(worldX * scale, worldZ * scale);
-  const normalizedNoise = (rawNoise + 1) / 2;
-  const flatness = 2.5;
-  const shapedNoise = Math.pow(normalizedNoise, flatness);
+  const baseLand = getBaseLandHeight(worldX, worldZ);
+  let h = baseLand;
 
-  const maxHeight = 20;
-  const baseHeight = 2;
-  const height = Math.floor(shapedNoise * maxHeight + baseHeight);
+  const bottomRipple =
+    waterDetailNoise(worldX * 0.08 + 5100, worldZ * 0.08 - 5100) * 0.45;
+
+  // 1. ШИРОКИЕ РЕКИ (резкий спуск у берега в 1–2 блока и широкое глубокое дно ~8–9 блоков)
+  const riverLandFade = 1 - smoothstep(11.5, 16.5, baseLand);
+  if (riverLandFade > 0) {
+    const wx1 = worldX + waterDetailNoise(worldX * 0.01, worldZ * 0.01) * 18;
+    const wz1 =
+      worldZ + waterDetailNoise(worldX * 0.01 + 300, worldZ * 0.01 - 300) * 18;
+    const r1 = Math.abs(riverNoiseA(wx1 * 0.0014, wz1 * 0.0014));
+    const w1 =
+      0.064 +
+      (waterDetailNoise(worldX * 0.004 + 700, worldZ * 0.004) + 1) * 0.016;
+    const valley1 = w1 * 2.2;
+
+    if (r1 < valley1) {
+      const bankT = (1 - smoothstep(w1, valley1, r1)) * riverLandFade;
+      h = Math.min(h, baseLand - (baseLand - 4.7) * bankT);
+
+      if (r1 < w1) {
+        const edgeFrac = (w1 - r1) / w1;
+        // Быстрый уход в глубину в пределах первых нескольких блоков от берега
+        const channelT = Math.min(1, edgeFrac * 3.8);
+        const riverTarget = 3.8 - channelT * 8.2 + bottomRipple * channelT;
+        h = Math.min(h, baseLand - (baseLand - riverTarget) * riverLandFade);
+      }
+    }
+  }
+
+  // 2. ОЗЁРА (резкий ступенчатый спуск 1–2 блока шириной и широкое глубокое дно)
+  const lakeHillFade = 1 - smoothstep(11.5, 16.5, baseLand);
+  if (lakeHillFade > 0) {
+    const cellX = Math.floor(worldX / LAKE_CELL_SIZE);
+    const cellZ = Math.floor(worldZ / LAKE_CELL_SIZE);
+
+    for (let cx = cellX - 1; cx <= cellX + 1; cx++) {
+      for (let cz = cellZ - 1; cz <= cellZ + 1; cz++) {
+        const lake = getLakeInCell(cx, cz);
+        if (!lake) continue;
+
+        const dx = worldX - lake.cx;
+        const dz = worldZ - lake.cz;
+        const maxR = lake.radius * 2.0;
+        if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue;
+
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        const shapeWarp =
+          1 +
+          waterDetailNoise(worldX * 0.02 + 1200, worldZ * 0.02 - 1200) * 0.22;
+        const effectiveRadius = lake.radius * shapeWarp;
+        const normDist = dist / effectiveRadius;
+
+        if (normDist < 1.35) {
+          const valleyBlend = smoothstep(1.35, 0.96, normDist) * lakeHillFade;
+          h = Math.min(h, baseLand - (baseLand - 4.6) * valleyBlend);
+
+          if (normDist < 0.95) {
+            // Расстояние в реальных блоках от уреза воды внутрь озера
+            const edgeDist = (0.95 - normDist) * effectiveRadius;
+            // С 1-го блока глубже, ступеньки по ~1–2 блока до полной глубины
+            const drop = Math.min(lake.depth, 1.0 + edgeDist * 1.15);
+            const lakeTarget =
+              3.9 - drop + bottomRipple * Math.min(1, edgeDist / 4);
+            h = Math.min(h, baseLand - (baseLand - lakeTarget) * lakeHillFade);
+          }
+        }
+      }
+    }
+  }
+
+  const height = Math.max(BOTTOM_STONE_Y + 4, Math.floor(h));
 
   heightCache.set(cacheKey, height);
   return height;
 }
-
 export function getDirtDepth(worldX: number, worldZ: number): number {
   const dirtNoise = noise2D(worldX * 0.05 + 500, worldZ * 0.05 + 500);
   return dirtNoise > 0 ? 3 : 2;
@@ -62,6 +210,194 @@ export function getBiome(worldX: number, worldZ: number) {
 export const BOTTOM_STONE_Y = 2 - 3 - STONE_DEPTH;
 export const BOTTOM_FLOOR_Y = BOTTOM_STONE_Y - 1; // -32: уровень невидимого дна
 
+export function isSandSurface(
+  worldX: number,
+  worldZ: number,
+  surfaceY: number,
+): boolean {
+  if (surfaceY !== WATER_LEVEL) return false;
+  const sNoise = noise2D(worldX * 0.045 - 700, worldZ * 0.045 + 700);
+  return sNoise > -0.65;
+}
+
+export function isCaveAt(
+  wx: number,
+  wy: number,
+  wz: number,
+  surfaceY: number,
+): boolean {
+  // Самый нижний слой камня (-31) и поверхность (surfaceY - 2 .. surfaceY) 3D-шумом не режем,
+  // чтобы не было плоских трещин на траве — входы теперь делают отдельные норы
+  if (wy <= BOTTOM_STONE_Y || wy >= surfaceY - 2) return false;
+  if (surfaceY < WATER_LEVEL && wy >= surfaceY - 3) return false;
+
+  // Большие полые залы и гроты
+  if (wy <= surfaceY - 4) {
+    const cavern = cavernNoise(wx * 0.019, wy * 0.028, wz * 0.019);
+    if (cavern > 0.53) return true;
+  }
+
+  // Редкие, но широкие соединительные проходы между залами
+  const n1 = caveNoiseA(wx * 0.025, wy * 0.036, wz * 0.025);
+  const n2 = caveNoiseB(wx * 0.025, wy * 0.036, wz * 0.025);
+  const tunnel = n1 * n1 + n2 * n2;
+
+  return tunnel < 0.017;
+}
+
+export function getStoneOrOre(wx: number, wy: number, wz: number): number {
+  // Железо спавнится примерно в 2 раза реже (порог 0.77 вместо 0.70)
+  if (wy <= 2) {
+    const iron = ironNoise(wx * 0.17 - 500, wy * 0.17 + 200, wz * 0.17 - 500);
+    if (iron > 0.77) return BLOCK_IRON_ORE;
+  }
+
+  // Уголь генерируется во всей толще камня
+  const coal = coalNoise(wx * 0.16 + 300, wy * 0.16, wz * 0.16 + 300);
+  if (coal > 0.64) return BLOCK_COAL_ORE;
+
+  return BLOCK_STONE;
+}
+
+// ==========================================
+// ГЕНЕРАТОР ПЕЩЕРНЫХ ВХОДОВ ("НОРЫ")
+// ==========================================
+const BURROW_CELL_SIZE = 56;
+const BURROW_LENGTH = 18;
+const BURROW_SLOPE = 0.72;
+
+interface BurrowData {
+  sx: number;
+  sy: number;
+  sz: number;
+  dirX: number;
+  dirZ: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const burrowCache = new Map<string, BurrowData | null>();
+
+function getBurrowInCell(cellX: number, cellZ: number): BurrowData | null {
+  const key = `${cellX}_${cellZ}`;
+  if (burrowCache.has(key)) return burrowCache.get(key)!;
+
+  const prng = alea(`${currentWorldSeed}_burrow_${cellX}_${cellZ}`);
+
+  // Примерно в 55% ячеек 56x56 появляется вход-нора
+  if (prng() > 0.55) {
+    burrowCache.set(key, null);
+    return null;
+  }
+
+  const sx = cellX * BURROW_CELL_SIZE + Math.floor(prng() * BURROW_CELL_SIZE);
+  const sz = cellZ * BURROW_CELL_SIZE + Math.floor(prng() * BURROW_CELL_SIZE);
+  const sy = getSurfaceHeight(sx, sz);
+
+  if (sy <= WATER_LEVEL || isSandSurface(sx, sz, sy)) {
+    burrowCache.set(key, null);
+    return null;
+  }
+
+  const angle = prng() * Math.PI * 2;
+  let dirX = Math.cos(angle);
+  let dirZ = Math.sin(angle);
+
+  // Стараемся направить нору в сторону возвышения, чтобы она врезалась в склон, а не в воздух
+  const hAhead = getSurfaceHeight(
+    Math.round(sx + dirX * 5),
+    Math.round(sz + dirZ * 5),
+  );
+  const hBehind = getSurfaceHeight(
+    Math.round(sx - dirX * 5),
+    Math.round(sz - dirZ * 5),
+  );
+  if (hBehind > hAhead) {
+    dirX = -dirX;
+    dirZ = -dirZ;
+  }
+
+  const ex = sx + dirX * BURROW_LENGTH;
+  const ez = sz + dirZ * BURROW_LENGTH;
+  const pad = 5;
+
+  const data: BurrowData = {
+    sx,
+    sy,
+    sz,
+    dirX,
+    dirZ,
+    minX: Math.min(sx, ex) - pad,
+    maxX: Math.max(sx, ex) + pad,
+    minZ: Math.min(sz, ez) - pad,
+    maxZ: Math.max(sz, ez) + pad,
+  };
+
+  burrowCache.set(key, data);
+  return data;
+}
+
+export function getBurrowYRange(
+  wx: number,
+  wz: number,
+): { minY: number; maxY: number } | null {
+  const cellX = Math.floor(wx / BURROW_CELL_SIZE);
+  const cellZ = Math.floor(wz / BURROW_CELL_SIZE);
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (let cx = cellX - 1; cx <= cellX + 1; cx++) {
+    for (let cz = cellZ - 1; cz <= cellZ + 1; cz++) {
+      const b = getBurrowInCell(cx, cz);
+      if (!b) continue;
+      if (wx < b.minX || wx > b.maxX || wz < b.minZ || wz > b.maxZ) continue;
+
+      const relX = wx - b.sx;
+      const relZ = wz - b.sz;
+      const proj = relX * b.dirX + relZ * b.dirZ;
+
+      if (proj < -1.5 || proj > BURROW_LENGTH + 2) continue;
+
+      const perp = Math.abs(relX * -b.dirZ + relZ * b.dirX);
+      const tNorm = Math.max(0, Math.min(1, proj / BURROW_LENGTH));
+      // Вход ~2.4 блока радиусом, к глубине расширяется в пещеру до ~3.6
+      const radius = 2.4 + tNorm * 1.2;
+
+      if (perp > radius) continue;
+
+      const nx = perp / radius;
+      const archH = radius * 0.85 * Math.sqrt(Math.max(0, 1 - nx * nx));
+      const centerY = b.sy + 0.5 - Math.max(0, proj) * BURROW_SLOPE;
+
+      const floorY = Math.round(centerY - archH * 0.75);
+      const ceilY = Math.round(centerY + archH);
+
+      if (floorY < minY) minY = floorY;
+      if (ceilY > maxY) maxY = ceilY;
+    }
+  }
+
+  return minY <= maxY ? { minY, maxY } : null;
+}
+
+export function isNearBurrowEntrance(wx: number, wz: number): boolean {
+  const cellX = Math.floor(wx / BURROW_CELL_SIZE);
+  const cellZ = Math.floor(wz / BURROW_CELL_SIZE);
+
+  for (let cx = cellX - 1; cx <= cellX + 1; cx++) {
+    for (let cz = cellZ - 1; cz <= cellZ + 1; cz++) {
+      const b = getBurrowInCell(cx, cz);
+      if (!b) continue;
+      const dx = wx - b.sx;
+      const dz = wz - b.sz;
+      if (dx * dx + dz * dz < 25) return true;
+    }
+  }
+  return false;
+}
 export function getBlockType(x: number, y: number, z: number): number {
   const surfaceY = getSurfaceHeight(x, z);
   const dirtDepth = getDirtDepth(x, z);
@@ -86,7 +422,7 @@ function getYggdrasilsInCell(
   const key = `${cellX}_${cellZ}`;
   if (yggCache.has(key)) return yggCache.get(key)!;
 
-  const prng = alea(`ygg_${cellX}_${cellZ}`);
+  const prng = alea(`${currentWorldSeed}_ygg_${cellX}_${cellZ}`);
   const centerX = cellX * 100 + Math.floor(prng() * 100);
   const centerZ = cellZ * 100 + Math.floor(prng() * 100);
   const biome = getBiome(centerX, centerZ);
@@ -140,7 +476,7 @@ export function getTreeData(worldX: number, worldZ: number) {
     }
   }
 
-  const prng = alea(`${worldX}_${worldZ}`);
+  const prng = alea(`${currentWorldSeed}_tree_${worldX}_${worldZ}`);
   const rand = prng();
   let type: number;
 
@@ -374,7 +710,15 @@ export function buildTree(
   rz: number,
   setBlock: SetBlockFn,
 ) {
+  if (
+    ry - 1 < WATER_LEVEL ||
+    isSandSurface(rx, rz, ry - 1) ||
+    isNearBurrowEntrance(rx, rz)
+  ) {
+    return;
+  }
   const treeData = getTreeData(rx, rz);
+
   if (!treeData) return;
   const { type, prng } = treeData;
 
@@ -469,8 +813,9 @@ export function buildYggdrasils(
   const yggs = getYggdrasilsInCell(cellX, cellZ);
 
   for (const ygg of yggs) {
-    const prng = alea(`ygg_shape_${ygg.x}_${ygg.z}`);
     const wy = getSurfaceHeight(ygg.x, ygg.z) + 1;
+    if (wy - 1 < WATER_LEVEL) continue;
+    const prng = alea(`${currentWorldSeed}_ygg_shape_${ygg.x}_${ygg.z}`);
     drawYggdrasil(ygg.x, wy, ygg.z, prng, setBlock);
   }
 }

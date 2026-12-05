@@ -1,7 +1,8 @@
-// src/components/Items/types.ts
 export interface WorldItem {
   id: number;
   blockType: number;
+  count?: number;
+  pickupDelay?: number;
   x: number;
   y: number;
   z: number;

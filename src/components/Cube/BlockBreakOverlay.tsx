@@ -1,9 +1,9 @@
-// src/components/Cube/BlockBreakOverlay.tsx
 import { forwardRef } from "react";
 import * as THREE from "three";
+import { BLOCK_SIZE } from "../../utils/constants";
 
-// Размер чуть больше 1.5, чтобы не рябило (z-fighting) с самим блоком
-const PLANE_SIZE = 1.502;
+// Размер чуть больше блока, чтобы не рябило (z-fighting) с самим блоком
+const PLANE_SIZE = BLOCK_SIZE + 0.002;
 const H = PLANE_SIZE / 2;
 
 export const BlockBreakOverlay = forwardRef<THREE.Group>((_, ref) => {

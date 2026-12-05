@@ -12,6 +12,7 @@ const isUiTarget = (target: EventTarget | null) => {
     target.closest(".joystick-zone") ||
     target.closest(".jump-btn") ||
     target.closest(".pause-btn-mobile") ||
+    target.closest(".drop-btn-mobile") ||
     target.closest(".hotbar"),
   );
 };

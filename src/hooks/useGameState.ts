@@ -3,11 +3,14 @@ import type { RefObject } from "react";
 import type { PointerLockControls } from "@react-three/drei";
 import type { World } from "../components/UI/MainMenu/types";
 import { IS_MOBILE } from "../utils/constants";
+import { inventoryStore } from "../store/inventoryStore";
 
 export const useGameState = (
   controlsRef: RefObject<React.ComponentRef<typeof PointerLockControls>>,
 ) => {
   const [isPaused, setIsPaused] = useState(true);
+  const [isInventoryOpen, setIsInventoryOpen] = useState(false);
+  const [isPointerLocked, setIsPointerLocked] = useState(false);
   const [showFPS, setShowFPS] = useState(false);
   const [canResume, setCanResume] = useState(true);
   const [isGameStarted, setIsGameStarted] = useState(false);
@@ -17,6 +20,7 @@ export const useGameState = (
 
   const fpsTextRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isInventoryOpenRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -24,7 +28,6 @@ export const useGameState = (
     };
   }, []);
 
-  // === НОВОЕ: Функция для перехода в полноэкранный режим ===
   const enterFullscreen = async () => {
     if (!IS_MOBILE) return;
     try {
@@ -32,23 +35,54 @@ export const useGameState = (
       if (doc.requestFullscreen && !document.fullscreenElement) {
         await doc.requestFullscreen();
       }
-      // Пытаемся заблокировать ориентацию аппаратно (работает на Android)
       if (screen.orientation && "lock" in screen.orientation) {
-        await (screen.orientation as any).lock("landscape").catch(() => {});
+        await (screen.orientation as { lock?: (o: string) => Promise<void> })
+          .lock?.("landscape")
+          .catch(() => {});
       }
     } catch (err) {
       console.warn("Полноэкранный режим не поддерживается", err);
     }
   };
 
+  const tryLockPointer = () => {
+    if (IS_MOBILE || !controlsRef.current) return;
+    try {
+      const ctrl = controlsRef.current as unknown as {
+        domElement?: HTMLElement;
+        lock: () => void;
+      };
+      if (ctrl.domElement?.requestPointerLock) {
+        const res = ctrl.domElement.requestPointerLock() as unknown;
+        if (res && typeof (res as Promise<void>).catch === "function") {
+          (res as Promise<void>).catch(() => {});
+        }
+      } else {
+        ctrl.lock();
+      }
+    } catch {
+      // Игнорируем отказ браузера на авто-захват (пользователь кликнет по экрану)
+    }
+  };
+
+  const startUnlockCooldown = () => {
+    setCanResume(false);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      setCanResume(true);
+    }, 1300);
+  };
+
   const handleStartLock = () => {
     setIsGameStarted(true);
-    enterFullscreen(); // <--- Вызов Fullscreen
+    isInventoryOpenRef.current = false;
+    setIsInventoryOpen(false);
+    enterFullscreen();
 
     if (IS_MOBILE) {
       setIsPaused(false);
-    } else if (controlsRef.current) {
-      controlsRef.current.lock();
+    } else {
+      tryLockPointer();
     }
   };
 
@@ -56,33 +90,66 @@ export const useGameState = (
 
   const handleResume = () => {
     if (!canResume) return;
-    enterFullscreen(); // <--- Вызов Fullscreen при снятии с паузы
+    isInventoryOpenRef.current = false;
+    setIsInventoryOpen(false);
+    enterFullscreen();
 
     if (IS_MOBILE) {
       setIsPaused(false);
-    } else if (controlsRef.current) {
-      controlsRef.current.lock();
+    } else {
+      tryLockPointer();
     }
   };
 
   const handleUnlock = () => {
-    setIsPaused(true);
-    setCanResume(false);
+    setIsPointerLocked(false);
+    startUnlockCooldown();
 
-    // Выходим из полноэкранного режима при вызове паузы (опционально, но удобно для мобилок)
+    if (isInventoryOpenRef.current) {
+      return;
+    }
+
+    setIsPaused(true);
+
     if (IS_MOBILE && document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
+  };
 
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      setCanResume(true);
-    }, 1300);
+  const openInventory = (craftSize: 2 | 3 = 2) => {
+    const safeSize: 2 | 3 = craftSize === 3 ? 3 : 2;
+    inventoryStore.setCraftSize(safeSize);
+    isInventoryOpenRef.current = true;
+    setIsInventoryOpen(true);
+
+    if (!IS_MOBILE && controlsRef.current) {
+      controlsRef.current.unlock();
+    }
+  };
+
+  const closeInventory = () => {
+    inventoryStore.returnAllTempItems();
+    inventoryStore.setCraftSize(2);
+    isInventoryOpenRef.current = false;
+    setIsInventoryOpen(false);
+
+    if (IS_MOBILE) {
+      enterFullscreen();
+    } else {
+      tryLockPointer();
+    }
   };
 
   return {
     isPaused,
     setIsPaused,
+    isInventoryOpen,
+    setIsInventoryOpen,
+    isPointerLocked,
+    setIsPointerLocked,
+    tryLockPointer,
+    openInventory,
+    closeInventory,
     showFPS,
     setShowFPS,
     canResume,

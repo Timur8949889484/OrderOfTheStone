@@ -7,10 +7,18 @@ import {
 } from "../../../utils/terrain";
 import { getGlobalBlock } from "../../../store/chunkStore";
 
-import { IS_MOBILE } from "../../../utils/constants";
+import {
+  BLOCK_SIZE, // <-- добавить
+  IS_MOBILE,
+  BLOCK_STONE,
+  isTorchBlock,
+  isWaterBlock,
+  getWaterSurfaceRatio,
+} from "../../../utils/constants";
+import { soundManager } from "../../../utils/soundManager";
 import { mobileControls } from "../../../utils/mobileControls";
+import { healthStore } from "../../../store/healthStore";
 
-const BLOCK_SIZE = 1.5;
 const PLAYER_HEIGHT_BLOCKS = 1.8;
 const PLAYER_RADIUS = 0.28;
 
@@ -47,10 +55,16 @@ export function usePlayerPhysics({
   onChunkChange,
   camera,
   worldId,
-  seed = "default_seed",
+  seed,
 }: UsePlayerPhysicsProps) {
   const velocityY = useRef(0);
   const lastChunk = useRef<{ x: number; z: number } | null>(null);
+  const stepDistanceRef = useRef(0);
+  const wasGroundedRef = useRef(true);
+  const wasInWaterRef = useRef(false);
+  const swimDistanceRef = useRef(0);
+  const fallStartYRef = useRef<number | null>(null);
+  const isFirstLandingRef = useRef(true);
 
   useEffect(() => {
     if (seed) {
@@ -68,8 +82,26 @@ export function usePlayerPhysics({
         posRef.current.z / (chunkSize * BLOCK_SIZE),
       );
       lastChunk.current = { x: startChunkX, z: startChunkZ };
+      wasInWaterRef.current = false;
+      swimDistanceRef.current = 0;
+      fallStartYRef.current = null;
+      isFirstLandingRef.current = true;
     }
   }, [worldId, chunkSize, posRef]);
+
+  useEffect(() => {
+    const handleRespawn = () => {
+      velocityY.current = 0;
+      fallStartYRef.current = null;
+      isFirstLandingRef.current = true;
+      wasGroundedRef.current = true;
+      wasInWaterRef.current = false;
+      swimDistanceRef.current = 0;
+    };
+
+    window.addEventListener("player-respawn", handleRespawn);
+    return () => window.removeEventListener("player-respawn", handleRespawn);
+  }, []);
 
   const isSolidBlockOptimized = (
     worldX: number,
@@ -88,10 +120,9 @@ export function usePlayerPhysics({
     }
 
     const bType = getGlobalBlock(worldX, blockYIndex, worldZ);
-    // -1 это непрогруженный чанк — считаем его твердым
     if (bType === -1) return true;
 
-    return bType !== 0;
+    return bType !== 0 && !isTorchBlock(bType) && !isWaterBlock(bType);
   };
 
   const fillPlayerGrids = (posX: number, posZ: number) => {
@@ -138,7 +169,7 @@ export function usePlayerPhysics({
     fillPlayerGrids(posX, posZ);
     const feetYBlock = getBlockY(posY + 0.05);
     const headYBlock = getBlockY(
-      posY + PLAYER_HEIGHT_BLOCKS * BLOCK_SIZE - 0.1,
+      posY + PLAYER_HEIGHT_BLOCKS * BLOCK_SIZE - 0.05,
     );
 
     for (let bY = feetYBlock; bY <= headYBlock; bY++) {
@@ -153,11 +184,67 @@ export function usePlayerPhysics({
     return true;
   };
 
+  const getWaterSubmersion = (posX: number, posY: number, posZ: number) => {
+    fillPlayerGrids(posX, posZ);
+    const lowY = getBlockY(posY + 0.05);
+    const highY = getBlockY(posY + PLAYER_HEIGHT_BLOCKS * BLOCK_SIZE - 0.15);
+
+    let inWater = false;
+    let maxSurfaceY = -Infinity;
+
+    for (let bY = lowY; bY <= highY; bY++) {
+      for (let i = 0; i < gridCount; i++) {
+        const b = getGlobalBlock(gridXs[i], bY, gridZs[i]);
+        if (!isWaterBlock(b)) continue;
+
+        const above = getGlobalBlock(gridXs[i], bY + 1, gridZs[i]);
+        const surfaceY = isWaterBlock(above)
+          ? bY * BLOCK_SIZE
+          : (bY - 1 + getWaterSurfaceRatio(b)) * BLOCK_SIZE;
+
+        if (posY < surfaceY - 0.04) {
+          inWater = true;
+          if (surfaceY > maxSurfaceY) maxSurfaceY = surfaceY;
+        }
+      }
+    }
+
+    return { inWater, maxSurfaceY };
+  };
+
+  const getBlockUnderFeet = () => {
+    const gy = getBlockY(posRef.current.y - 0.1);
+    const centerGx = Math.round(posRef.current.x / BLOCK_SIZE);
+    const centerGz = Math.round(posRef.current.z / BLOCK_SIZE);
+    const centerBlock = getGlobalBlock(centerGx, gy, centerGz);
+    if (centerBlock > 0) return centerBlock;
+
+    for (let i = 0; i < gridCount; i++) {
+      const b = getGlobalBlock(gridXs[i], gy, gridZs[i]);
+      if (b > 0) return b;
+    }
+    return BLOCK_STONE;
+  };
+
   const updatePhysics = (dt: number) => {
     if (isPaused) return;
-
+    healthStore.tickRegen();
     const keys = keysPressed.current;
-    const speed = 11 * dt;
+    const { inWater, maxSurfaceY } = getWaterSubmersion(
+      posRef.current.x,
+      posRef.current.y,
+      posRef.current.z,
+    );
+
+    if (!wasInWaterRef.current && inWater) {
+      const splashStrength = Math.max(0.55, Math.abs(velocityY.current) / 14);
+      soundManager.playSplash(splashStrength);
+      swimDistanceRef.current = 0;
+    }
+    wasInWaterRef.current = inWater;
+
+    const isJumpPressed = Boolean(keys["Space"] || mobileControls.jump);
+    const speed = (inWater ? 6.2 : 11) * dt;
 
     camera.getWorldDirection(frontVector);
     frontVector.y = 0;
@@ -186,6 +273,10 @@ export function usePlayerPhysics({
       if (keys["KeyD"]) right += 1;
     }
 
+    const prevX = posRef.current.x;
+    const prevZ = posRef.current.z;
+    let hitClimbableLedge = false;
+
     if (forward !== 0 || right !== 0) {
       direction.set(0, 0, 0);
       if (forward !== 0) direction.addScaledVector(frontVector, forward);
@@ -203,6 +294,12 @@ export function usePlayerPhysics({
       ) {
         posRef.current.x = nextX;
         posRef.current.y += maxStepHeight;
+      } else if (
+        inWater &&
+        isJumpPressed &&
+        canFitAt(nextX, posRef.current.y + 0.95, posRef.current.z)
+      ) {
+        hitClimbableLedge = true;
       }
 
       const nextZ = posRef.current.z + direction.z;
@@ -214,6 +311,12 @@ export function usePlayerPhysics({
       ) {
         posRef.current.z = nextZ;
         posRef.current.y += maxStepHeight;
+      } else if (
+        inWater &&
+        isJumpPressed &&
+        canFitAt(posRef.current.x, posRef.current.y + 0.95, nextZ)
+      ) {
+        hitClimbableLedge = true;
       }
     }
 
@@ -226,29 +329,95 @@ export function usePlayerPhysics({
     if (posRef.current.z < minBoundary) posRef.current.z = minBoundary;
     if (posRef.current.z > maxBoundary) posRef.current.z = maxBoundary;
 
-    let nextVelocityY = velocityY.current - 65 * dt;
-    if (nextVelocityY < -50) nextVelocityY = -50;
-
-    let nextY = posRef.current.y + nextVelocityY * dt;
+    if (isGrounded && !inWater) {
+      const movedDist = Math.hypot(
+        posRef.current.x - prevX,
+        posRef.current.z - prevZ,
+      );
+      if (movedDist > 0.001) {
+        stepDistanceRef.current += movedDist;
+        if (stepDistanceRef.current >= 3.0) {
+          stepDistanceRef.current = 0;
+          soundManager.playStep(getBlockUnderFeet());
+        }
+      }
+    }
 
     const groundAfterMove = getGroundYAt(
       posRef.current.x,
       posRef.current.z,
       posRef.current.y,
     );
+    const isShallowWading =
+      inWater &&
+      posRef.current.y <= groundAfterMove + 0.1 &&
+      maxSurfaceY - posRef.current.y < 0.75;
 
-    if (nextVelocityY <= 0 && nextY <= groundAfterMove + 0.05) {
+    let nextVelocityY = velocityY.current;
+
+    if (inWater && !isShallowWading) {
+      // Сопротивление воды гасит скорость падения и вертикальный разгон
+      const waterDrag = Math.max(0, 1 - 6.0 * dt);
+      nextVelocityY *= waterDrag;
+
+      if (hitClimbableLedge) {
+        nextVelocityY = Math.max(nextVelocityY, 9.6);
+      } else if (isJumpPressed && posRef.current.y < maxSurfaceY - 0.25) {
+        nextVelocityY = Math.min(5.4, nextVelocityY + 24 * dt);
+      } else if (nextVelocityY > -4.5) {
+        nextVelocityY -= 14 * dt;
+      }
+    } else {
+      nextVelocityY -= 65 * dt;
+      if (nextVelocityY < -50) nextVelocityY = -50;
+    }
+
+    let nextY = posRef.current.y + nextVelocityY * dt;
+
+    const impactVelocity = nextVelocityY;
+    const landedOnGround =
+      nextVelocityY <= 0 && nextY <= groundAfterMove + 0.05;
+    let jumpedThisFrame = false;
+
+    if (landedOnGround) {
       nextY = groundAfterMove;
       nextVelocityY = 0;
 
-      if (keys["Space"] || mobileControls.jump) {
+      if (!inWater) {
+        if (!wasGroundedRef.current) {
+          let tookFallDamage = false;
+
+          if (isFirstLandingRef.current) {
+            isFirstLandingRef.current = false;
+          } else if (fallStartYRef.current !== null) {
+            const fallenBlocks =
+              (fallStartYRef.current - groundAfterMove) / BLOCK_SIZE;
+            const damage = Math.floor(fallenBlocks - 3);
+            if (damage > 0 && healthStore.takeDamage(damage)) {
+              soundManager.playHurt();
+              tookFallDamage = true;
+            }
+          }
+
+          if (!tookFallDamage && impactVelocity < -6) {
+            soundManager.playLand(getBlockUnderFeet());
+          }
+          stepDistanceRef.current = 0;
+        }
+        fallStartYRef.current = groundAfterMove;
+      }
+
+      if ((!inWater || isShallowWading) && isJumpPressed) {
+        soundManager.playJump(getBlockUnderFeet());
         nextVelocityY = 15;
         nextY += 0.05;
+        jumpedThisFrame = true;
       }
     } else if (
       nextVelocityY > 0 &&
       !canFitAt(posRef.current.x, nextY, posRef.current.z)
     ) {
+      nextY = posRef.current.y;
       nextVelocityY = 0;
     }
 
@@ -261,6 +430,33 @@ export function usePlayerPhysics({
 
     velocityY.current = nextVelocityY;
     posRef.current.y = nextY;
+
+    if (inWater) {
+      // Вода полностью сбрасывает высоту падения
+      fallStartYRef.current = posRef.current.y;
+      isFirstLandingRef.current = false;
+
+      const movedInWater = Math.hypot(
+        posRef.current.x - prevX,
+        posRef.current.z - prevZ,
+      );
+      if (movedInWater > 0.001) {
+        swimDistanceRef.current += movedInWater;
+        if (swimDistanceRef.current >= 3.6) {
+          swimDistanceRef.current = 0;
+          soundManager.playSwim();
+        }
+      }
+    } else if (!landedOnGround) {
+      if (
+        fallStartYRef.current === null ||
+        posRef.current.y > fallStartYRef.current
+      ) {
+        fallStartYRef.current = posRef.current.y;
+      }
+    }
+
+    wasGroundedRef.current = landedOnGround && !jumpedThisFrame;
 
     const currentChunkX = Math.floor(
       posRef.current.x / (chunkSize * BLOCK_SIZE),

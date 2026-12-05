@@ -1,12 +1,10 @@
-// src/components/Particles/BlockParticles.tsx
 import { useRef, useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { getBlockType } from "../../utils/terrain";
-import { blockStore } from "../../store/blockStore";
+import { getGlobalBlock } from "../../store/chunkStore";
+import { BLOCK_SIZE, isTorchBlock, isWaterBlock } from "../../utils/constants";
 
 const dummy = new THREE.Object3D();
-const BLOCK_SIZE = 1.5;
 
 interface BlockParticlesProps {
   id: number;
@@ -17,8 +15,6 @@ interface BlockParticlesProps {
   onComplete: (id: number) => void;
 }
 
-// ВЫНОСИМ ЛОГИКУ С MATH.RANDOM ЗА ПРЕДЕЛЫ КОМПОНЕНТА!
-// Теперь React не будет ругаться на "impure function".
 function createPhysics(
   count: number,
   position: [number, number, number],
@@ -61,7 +57,6 @@ export const BlockParticles = ({
 
   const physicsRef = useRef<ReturnType<typeof createPhysics> | null>(null);
 
-  // ИСПРАВЛЕНИЕ ДЛЯ ЛИНТЕРА: Строго "== null"
   if (physicsRef.current == null) {
     physicsRef.current = createPhysics(count, position, speedMultiplier);
   }
@@ -99,10 +94,13 @@ export const BlockParticles = ({
         const gridY = Math.round(nextY / BLOCK_SIZE + 0.5);
         const gridZ = Math.round(nextZ / BLOCK_SIZE);
 
-        const isBroken = blockStore.isBlockBroken(gridX, gridY, gridZ);
-        const blockBelow = isBroken ? 0 : getBlockType(gridX, gridY, gridZ);
+        const blockBelow = getGlobalBlock(gridX, gridY, gridZ);
+        const isSolid =
+          blockBelow > 0 &&
+          !isTorchBlock(blockBelow) &&
+          !isWaterBlock(blockBelow);
 
-        if (blockBelow !== 0) {
+        if (isSolid) {
           const blockTopY = gridY * BLOCK_SIZE;
           if (py >= blockTopY && nextY <= blockTopY) {
             py = blockTopY + 0.02;

@@ -1,7 +1,7 @@
 import { useRef, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { atlasMaterial, customFogUniforms } from "../../utils/materials";
+import { customFogUniforms } from "../../utils/materials";
 
 interface DayNightCycleProps {
   mapSize: number;
@@ -201,6 +201,20 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
   const currentSkyTop = useMemo(() => new THREE.Color(), []);
   const currentFog = useMemo(() => new THREE.Color(), []);
 
+  const softSunsetSky = useMemo(
+    () =>
+      new THREE.Color().lerpColors(
+        colors.nightSkyTop,
+        colors.sunsetSkyTop,
+        0.75,
+      ),
+    [colors],
+  );
+  const softSunsetFog = useMemo(
+    () => new THREE.Color().lerpColors(colors.nightFog, colors.sunsetFog, 0.75),
+    [colors],
+  );
+
   useFrame((state, delta) => {
     if (!isPaused) {
       timeRef.current += delta;
@@ -269,20 +283,8 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
         t,
       );
     } else if (elevation >= SUN_PHASE_2 && elevation < SUN_PHASE_3) {
-      // 3. КОНЕЦ ЗАКАТА / РАССВЕТА
       let t = (elevation - SUN_PHASE_2) / (SUN_PHASE_3 - SUN_PHASE_2);
-      t = t * t * (3.0 - 2.0 * t); // Такая же плавная кривая угасания
-
-      const softSunsetSky = new THREE.Color().lerpColors(
-        colors.nightSkyTop,
-        colors.sunsetSkyTop,
-        0.75,
-      );
-      const softSunsetFog = new THREE.Color().lerpColors(
-        colors.nightFog,
-        colors.sunsetFog,
-        0.75,
-      );
+      t = t * t * (3.0 - 2.0 * t);
 
       currentSkyTop.lerpColors(softSunsetSky, colors.daySkyTop, t);
       currentFog.lerpColors(softSunsetFog, colors.dayFog, t);
@@ -390,7 +392,7 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
     }
 
     // Красим мир!
-    atlasMaterial.color.copy(currentBlockColor);
+    customFogUniforms.skyLightColor.value.copy(currentBlockColor);
 
     // Освещение для будущих мобов/предметов (оставляем базовым)
     if (hemiLightRef.current) {

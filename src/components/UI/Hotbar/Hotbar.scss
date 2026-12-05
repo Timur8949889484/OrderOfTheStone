@@ -1,4 +1,3 @@
-// src/components/UI/Hotbar/Hotbar.scss
 .hotbar-container {
   position: absolute;
   bottom: 20px;
@@ -10,34 +9,31 @@
 
 .hotbar {
   display: flex;
-  background-color: rgba(35, 35, 35, 0.65); /* Темная полупрозрачная панель */
-  border: 3px solid #1a1a1a;
-  padding: 3px;
-  gap: 4px;
+  background-color: rgba(35, 35, 35, 0.65);
+  border: 4px solid #1a1a1a;
+  padding: 4px;
+  gap: 5px;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(2px); /* Легкий блюр заднего плана */
+  backdrop-filter: blur(2px);
 }
 
 .hotbar-slot {
-  width: 52px;
-  height: 52px;
-  /* ТЕМНЫЙ ПОЛУПРОЗРАЧНЫЙ ФОН: камень теперь будет ярко выделяться! */
+  width: 76px;
+  height: 76px;
   background-color: rgba(0, 0, 0, 0.55);
 
-  /* Аккуратные темные фаски */
-  border-top: 3px solid #181818;
-  border-left: 3px solid #181818;
-  border-bottom: 3px solid rgba(255, 255, 255, 0.2);
-  border-right: 3px solid rgba(255, 255, 255, 0.2);
+  border-top: 4px solid #181818;
+  border-left: 4px solid #181818;
+  border-bottom: 4px solid rgba(255, 255, 255, 0.2);
+  border-right: 4px solid rgba(255, 255, 255, 0.2);
 
   position: relative;
   pointer-events: auto;
   box-sizing: border-box;
 
-  /* Рамка активного слота */
   &.active {
-    outline: 4px solid #ffffff;
-    outline-offset: -2px;
+    outline: 5px solid #ffffff;
+    outline-offset: -3px;
     z-index: 10;
   }
 
@@ -46,28 +42,51 @@
   }
 }
 
-/* Сама иконка блока: увеличили размер и убрали ложные тени */
+.hotbar-inventory-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #e0e0e0;
+  font-family: monospace;
+  font-size: 20px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
 .slot-item {
-  width: 86%; /* Было 70% — теперь блок заметно крупнее */
-  height: 86%; /* Было 70% */
+  width: 88%;
+  height: 88%;
   position: absolute;
-  top: 7%;
-  left: 7%;
+  top: 6%;
+  left: 6%;
   object-fit: contain;
-  image-rendering: pixelated; /* Сохраняем пиксельный стиль */
+  image-rendering: pixelated;
   pointer-events: none;
-  background: transparent; /* Гарантируем прозрачный фон */
+  background: transparent;
   border: none;
 }
 
-/* Количество предметов в стаке */
+.slot-cooldown {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 0%;
+  display: none;
+  background-color: rgba(0, 0, 0, 0.7);
+  border-bottom: 2px solid rgba(255, 200, 110, 0.9);
+  pointer-events: none;
+  z-index: 5;
+}
+
 .slot-count {
   position: absolute;
-  bottom: 1px;
-  right: 4px;
+  bottom: 2px;
+  right: 5px;
   color: #ffffff;
   font-family: monospace;
-  font-size: 22px; /* Было 16px — теперь цифры крупные и четкие */
+  font-size: 28px;
   font-weight: 900;
   line-height: 1;
   text-shadow:
@@ -78,9 +97,10 @@
     0 2px 0 #000,
     0 -2px 0 #000,
     2px 0 0 #000,
-    -2px 0 0 #000; /* Четкая черная обводка со всех сторон */
+    -2px 0 0 #000;
   pointer-events: none;
   user-select: none;
+  z-index: 6;
 }
 
 /* МОБИЛЬНАЯ АДАПТАЦИЯ */
@@ -90,25 +110,29 @@
   }
 
   .hotbar {
-    padding: 2px;
-    gap: 2px;
-    border-width: 2px;
+    padding: 3px;
+    gap: 3px;
+    border-width: 3px;
   }
 
   .hotbar-slot {
-    width: 38px;
-    height: 38px;
-    border-width: 2px;
+    width: clamp(44px, 7.2vw, 56px);
+    height: clamp(44px, 7.2vw, 56px);
+    border-width: 3px;
 
     &.active {
-      outline-width: 3px;
-      outline-offset: -1px;
+      outline-width: 4px;
+      outline-offset: -2px;
     }
   }
 
+  .hotbar-inventory-btn {
+    font-size: 16px;
+  }
+
   .slot-count {
-    font-size: 16px; /* Было 12px */
+    font-size: 20px;
     bottom: 1px;
-    right: 2px;
+    right: 3px;
   }
 }

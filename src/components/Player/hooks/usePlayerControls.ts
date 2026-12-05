@@ -7,21 +7,44 @@ interface UsePlayerControlsProps {
     typeof PointerLockControls
   > | null>;
   setShowFPS: React.Dispatch<React.SetStateAction<boolean>>;
+  onOpenInventory?: () => void;
+  onDropActive?: (dropAll: boolean) => void;
 }
 
 export function usePlayerControls({
   isPaused,
   controlsRef,
   setShowFPS,
+  onOpenInventory,
+  onDropActive,
 }: UsePlayerControlsProps) {
   const keysPressed = useRef<{ [key: string]: boolean }>({});
   const isMining = useRef(false);
-  const isBuilding = useRef(false); // <-- НОВОЕ
+  const isBuilding = useRef(false);
   const mineReleaseTime = useRef(0);
   const zoomDistance = useRef(0);
 
+  const dropHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dropIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopDropRepeat = () => {
+    if (dropHoldTimerRef.current) {
+      clearTimeout(dropHoldTimerRef.current);
+      dropHoldTimerRef.current = null;
+    }
+    if (dropIntervalRef.current) {
+      clearInterval(dropIntervalRef.current);
+      dropIntervalRef.current = null;
+    }
+  };
+
   useEffect(() => {
-    if (isPaused) keysPressed.current = {};
+    if (isPaused) {
+      keysPressed.current = {};
+      isMining.current = false;
+      isBuilding.current = false;
+      stopDropRepeat();
+    }
   }, [isPaused]);
 
   useEffect(() => {
@@ -29,28 +52,48 @@ export function usePlayerControls({
       if (e.code === "Space") e.preventDefault();
       if (e.code === "NumpadDivide" || e.key === "/")
         setShowFPS((prev) => !prev);
-      if ((e.code === "KeyP" || e.code === "KeyE") && !isPaused) {
+      if (e.code === "KeyP" && !isPaused) {
         if (controlsRef.current) controlsRef.current.unlock();
+      }
+      if (e.code === "KeyE" && !isPaused && !e.repeat) {
+        onOpenInventory?.();
+      }
+      if (e.code === "KeyQ" && !isPaused && !e.repeat) {
+        const dropAll = e.ctrlKey || e.metaKey;
+        onDropActive?.(dropAll);
+
+        if (!dropAll) {
+          stopDropRepeat();
+          dropHoldTimerRef.current = setTimeout(() => {
+            dropIntervalRef.current = setInterval(() => {
+              onDropActive?.(false);
+            }, 95);
+          }, 260);
+        }
       }
       keysPressed.current[e.code] = true;
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
       keysPressed.current[e.code] = false;
+      if (e.code === "KeyQ") {
+        stopDropRepeat();
+      }
     };
 
     const handleBlur = () => {
       keysPressed.current = {};
+      isMining.current = false;
+      isBuilding.current = false;
+      stopDropRepeat();
     };
 
     const handleMouseDown = (e: MouseEvent) => {
       if (document.pointerLockElement) {
         if (e.button === 0) {
-          // ЛКМ
           isMining.current = true;
           mineReleaseTime.current = 0;
         } else if (e.button === 2) {
-          // ПКМ - Строительство
           isBuilding.current = true;
         }
       }
@@ -72,18 +115,19 @@ export function usePlayerControls({
     window.addEventListener("mouseup", handleMouseUp);
 
     return () => {
+      stopDropRepeat();
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", handleBlur);
       window.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [setShowFPS, isPaused, controlsRef]);
+  }, [setShowFPS, isPaused, controlsRef, onOpenInventory, onDropActive]);
 
   return {
     keysPressed,
     isMining,
-    isBuilding, // Возвращаем наружу
+    isBuilding,
     mineReleaseTime,
     zoomDistance,
   };

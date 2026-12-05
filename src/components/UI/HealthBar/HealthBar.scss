@@ -1,0 +1,98 @@
+.health-bar {
+  position: absolute;
+  bottom: 120px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 740px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  z-index: 1000;
+  pointer-events: none;
+  user-select: none;
+
+  &.is-hurt {
+    animation: healthHurtShake 0.28s ease-out;
+  }
+
+  &.is-low .health-heart {
+    animation: healthLowJitter 0.35s steps(2, end) infinite;
+  }
+}
+
+.health-heart {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+}
+
+.heart-bg,
+.heart-fg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.heart-bg {
+  filter: brightness(0.18) saturate(0.2)
+    drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.9))
+    drop-shadow(-1px -1px 0 rgba(0, 0, 0, 0.9));
+  opacity: 0.9;
+}
+
+.heart-fg {
+  filter: drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.7));
+
+  &.half {
+    clip-path: inset(0 50% 0 0);
+  }
+}
+
+@keyframes healthHurtShake {
+  0% {
+    transform: translateX(-50%) translateY(0);
+  }
+  25% {
+    transform: translateX(-50%) translateY(-4px);
+  }
+  50% {
+    transform: translateX(-50%) translateY(2px);
+  }
+  75% {
+    transform: translateX(-50%) translateY(-2px);
+  }
+  100% {
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+@keyframes healthLowJitter {
+  0% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+  100% {
+    transform: translateY(1px);
+  }
+}
+
+/* МОБИЛЬНАЯ АДАПТАЦИЯ */
+@media (max-width: 768px), (max-height: 500px) {
+  .health-bar {
+    bottom: calc(clamp(44px, 7.2vw, 56px) + 25px);
+    width: calc(10 * clamp(44px, 7.2vw, 56px) + 39px);
+    gap: 3px;
+  }
+
+  .health-heart {
+    width: 30px;
+    height: 30px;
+  }
+}

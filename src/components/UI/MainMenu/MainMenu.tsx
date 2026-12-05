@@ -40,17 +40,6 @@ export function MainMenu({
   const [isNewWorld, setIsNewWorld] = useState(false);
 
   useEffect(() => {
-    const unlockGpuStage = () => {
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent("gpu-compile-complete"));
-      }, 300);
-    };
-
-    window.addEventListener("gpu-compile", unlockGpuStage);
-    return () => window.removeEventListener("gpu-compile", unlockGpuStage);
-  }, []);
-
-  useEffect(() => {
     const isRecovery = window.location.hash.includes("type=recovery");
 
     if (isRecovery) {
