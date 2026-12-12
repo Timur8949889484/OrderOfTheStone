@@ -161,7 +161,8 @@ body {
   background: rgba(255, 255, 255, 0.15);
   border: 2px solid rgba(255, 255, 255, 0.4);
   border-radius: 50%;
-  pointer-events: auto; /* А вот сам джойстик клики ловит */
+  pointer-events: auto;
+  touch-action: none; // <-- добавить, чтобы экран не дёргался при движении джойстика
 }
 
 .joystick-knob {

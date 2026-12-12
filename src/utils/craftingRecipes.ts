@@ -17,6 +17,25 @@ import {
   ITEM_STONE_SHOVEL,
   ITEM_STONE_SWORD,
   ITEM_STONE_HOE,
+  BLOCK_FURNACE,
+  ITEM_GOLD_INGOT,
+  ITEM_DIAMOND,
+  ITEM_GOLDEN_PICKAXE,
+  ITEM_GOLDEN_AXE,
+  ITEM_GOLDEN_SHOVEL,
+  ITEM_GOLDEN_SWORD,
+  ITEM_GOLDEN_HOE,
+  ITEM_DIAMOND_PICKAXE,
+  ITEM_DIAMOND_AXE,
+  ITEM_DIAMOND_SHOVEL,
+  ITEM_DIAMOND_SWORD,
+  ITEM_DIAMOND_HOE,
+  ITEM_IRON_INGOT,
+  ITEM_IRON_PICKAXE,
+  ITEM_IRON_AXE,
+  ITEM_IRON_HOE,
+  ITEM_IRON_SHOVEL,
+  ITEM_IRON_SWORD,
 } from "./constants";
 
 export interface CraftingResult {
@@ -24,7 +43,7 @@ export interface CraftingResult {
   count: number;
 }
 
-interface ShapedRecipe {
+export interface ShapedRecipe {
   kind: "shaped";
   pattern: string[];
   key: Record<string, number>;
@@ -32,13 +51,59 @@ interface ShapedRecipe {
   allowMirror?: boolean;
 }
 
-interface ShapelessRecipe {
+export interface ShapelessRecipe {
   kind: "shapeless";
   ingredients: number[];
   result: CraftingResult;
 }
 
-type CraftingRecipe = ShapedRecipe | ShapelessRecipe;
+export type CraftingRecipe = ShapedRecipe | ShapelessRecipe;
+
+function createToolSet(
+  materialId: number,
+  tools: {
+    pickaxe: number;
+    axe: number;
+    shovel: number;
+    sword: number;
+    hoe: number;
+  },
+): CraftingRecipe[] {
+  return [
+    {
+      kind: "shaped",
+      pattern: ["MMM", " S ", " S "],
+      key: { M: materialId, S: ITEM_STICK },
+      result: { itemId: tools.pickaxe, count: 1 },
+    },
+    {
+      kind: "shaped",
+      pattern: ["MM", "MS", " S"],
+      key: { M: materialId, S: ITEM_STICK },
+      result: { itemId: tools.axe, count: 1 },
+      allowMirror: true,
+    },
+    {
+      kind: "shaped",
+      pattern: ["M", "S", "S"],
+      key: { M: materialId, S: ITEM_STICK },
+      result: { itemId: tools.shovel, count: 1 },
+    },
+    {
+      kind: "shaped",
+      pattern: ["M", "M", "S"],
+      key: { M: materialId, S: ITEM_STICK },
+      result: { itemId: tools.sword, count: 1 },
+    },
+    {
+      kind: "shaped",
+      pattern: ["MM", " S", " S"],
+      key: { M: materialId, S: ITEM_STICK },
+      result: { itemId: tools.hoe, count: 1 },
+      allowMirror: true,
+    },
+  ];
+}
 
 export const CRAFTING_RECIPES: CraftingRecipe[] = [
   // 1. Базовые рецепты (работают и в 2x2, и в 3x3)
@@ -65,74 +130,48 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     key: { P: BLOCK_OAK_PLANKS },
     result: { itemId: BLOCK_CRAFTING_TABLE, count: 1 },
   },
-
-  // 2. Деревянные инструменты (для верстака 3x3)
   {
     kind: "shaped",
-    pattern: ["PPP", " S ", " S "],
-    key: { P: BLOCK_OAK_PLANKS, S: ITEM_STICK },
-    result: { itemId: ITEM_WOODEN_PICKAXE, count: 1 },
-  },
-  {
-    kind: "shaped",
-    pattern: ["PP", "PS", " S"],
-    key: { P: BLOCK_OAK_PLANKS, S: ITEM_STICK },
-    result: { itemId: ITEM_WOODEN_AXE, count: 1 },
-    allowMirror: true,
-  },
-  {
-    kind: "shaped",
-    pattern: ["P", "S", "S"],
-    key: { P: BLOCK_OAK_PLANKS, S: ITEM_STICK },
-    result: { itemId: ITEM_WOODEN_SHOVEL, count: 1 },
-  },
-  {
-    kind: "shaped",
-    pattern: ["P", "P", "S"],
-    key: { P: BLOCK_OAK_PLANKS, S: ITEM_STICK },
-    result: { itemId: ITEM_WOODEN_SWORD, count: 1 },
-  },
-  {
-    kind: "shaped",
-    pattern: ["PP", " S", " S"],
-    key: { P: BLOCK_OAK_PLANKS, S: ITEM_STICK },
-    result: { itemId: ITEM_WOODEN_HOE, count: 1 },
-    allowMirror: true,
+    pattern: ["CCC", "C C", "CCC"],
+    key: { C: BLOCK_COBBLESTONE },
+    result: { itemId: BLOCK_FURNACE, count: 1 },
   },
 
-  // 3. Каменные инструменты (для верстака 3x3)
-  {
-    kind: "shaped",
-    pattern: ["CCC", " S ", " S "],
-    key: { C: BLOCK_COBBLESTONE, S: ITEM_STICK },
-    result: { itemId: ITEM_STONE_PICKAXE, count: 1 },
-  },
-  {
-    kind: "shaped",
-    pattern: ["CC", "CS", " S"],
-    key: { C: BLOCK_COBBLESTONE, S: ITEM_STICK },
-    result: { itemId: ITEM_STONE_AXE, count: 1 },
-    allowMirror: true,
-  },
-  {
-    kind: "shaped",
-    pattern: ["C", "S", "S"],
-    key: { C: BLOCK_COBBLESTONE, S: ITEM_STICK },
-    result: { itemId: ITEM_STONE_SHOVEL, count: 1 },
-  },
-  {
-    kind: "shaped",
-    pattern: ["C", "C", "S"],
-    key: { C: BLOCK_COBBLESTONE, S: ITEM_STICK },
-    result: { itemId: ITEM_STONE_SWORD, count: 1 },
-  },
-  {
-    kind: "shaped",
-    pattern: ["CC", " S", " S"],
-    key: { C: BLOCK_COBBLESTONE, S: ITEM_STICK },
-    result: { itemId: ITEM_STONE_HOE, count: 1 },
-    allowMirror: true,
-  },
+  ...createToolSet(BLOCK_OAK_PLANKS, {
+    pickaxe: ITEM_WOODEN_PICKAXE,
+    axe: ITEM_WOODEN_AXE,
+    shovel: ITEM_WOODEN_SHOVEL,
+    sword: ITEM_WOODEN_SWORD,
+    hoe: ITEM_WOODEN_HOE,
+  }),
+  ...createToolSet(BLOCK_COBBLESTONE, {
+    pickaxe: ITEM_STONE_PICKAXE,
+    axe: ITEM_STONE_AXE,
+    shovel: ITEM_STONE_SHOVEL,
+    sword: ITEM_STONE_SWORD,
+    hoe: ITEM_STONE_HOE,
+  }),
+  ...createToolSet(ITEM_GOLD_INGOT, {
+    pickaxe: ITEM_GOLDEN_PICKAXE,
+    axe: ITEM_GOLDEN_AXE,
+    shovel: ITEM_GOLDEN_SHOVEL,
+    sword: ITEM_GOLDEN_SWORD,
+    hoe: ITEM_GOLDEN_HOE,
+  }),
+  ...createToolSet(ITEM_DIAMOND, {
+    pickaxe: ITEM_DIAMOND_PICKAXE,
+    axe: ITEM_DIAMOND_AXE,
+    shovel: ITEM_DIAMOND_SHOVEL,
+    sword: ITEM_DIAMOND_SWORD,
+    hoe: ITEM_DIAMOND_HOE,
+  }),
+  ...createToolSet(ITEM_IRON_INGOT, {
+    pickaxe: ITEM_IRON_PICKAXE,
+    axe: ITEM_IRON_AXE,
+    shovel: ITEM_IRON_SHOVEL,
+    sword: ITEM_IRON_SWORD,
+    hoe: ITEM_IRON_HOE,
+  }),
 ];
 
 function matchShapeless(
@@ -214,5 +253,59 @@ export function findCraftingRecipe(
       if (matchShaped(grid, gridSize, recipe)) return { ...recipe.result };
     }
   }
+
   return null;
+}
+
+export function getRecipeGridPattern(
+  recipe: CraftingRecipe,
+  gridSize: number,
+): (number | null)[] | null {
+  const grid = Array<number | null>(gridSize * gridSize).fill(null);
+
+  if (recipe.kind === "shapeless") {
+    if (recipe.ingredients.length > grid.length) return null;
+    for (let i = 0; i < recipe.ingredients.length; i++) {
+      grid[i] = recipe.ingredients[i];
+    }
+    return grid;
+  }
+
+  const patH = recipe.pattern.length;
+  const patW = recipe.pattern[0]?.length ?? 0;
+  if (patH > gridSize || patW > gridSize) return null;
+
+  for (let r = 0; r < patH; r++) {
+    for (let c = 0; c < patW; c++) {
+      const ch = recipe.pattern[r][c];
+      grid[r * gridSize + c] = ch === " " ? null : (recipe.key[ch] ?? null);
+    }
+  }
+
+  return grid;
+}
+
+export function getRecipeRequirements(
+  recipe: CraftingRecipe,
+): Map<number, number> {
+  const reqs = new Map<number, number>();
+
+  if (recipe.kind === "shapeless") {
+    for (const id of recipe.ingredients) {
+      reqs.set(id, (reqs.get(id) ?? 0) + 1);
+    }
+    return reqs;
+  }
+
+  for (const row of recipe.pattern) {
+    for (const ch of row) {
+      if (ch === " ") continue;
+      const id = recipe.key[ch];
+      if (id) {
+        reqs.set(id, (reqs.get(id) ?? 0) + 1);
+      }
+    }
+  }
+
+  return reqs;
 }

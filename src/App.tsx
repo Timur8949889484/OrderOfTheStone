@@ -32,6 +32,8 @@ import { DeathScreen } from "./components/UI/DeathScreen";
 import { inventoryStore } from "./store/inventoryStore";
 import { blockStore } from "./store/blockStore";
 import { InventoryModal } from "./components/UI/Inventory/InventoryModal";
+import { FurnaceModal } from "./components/UI/Furnace/FurnaceModal";
+import { furnaceStore } from "./store/furnaceStore";
 import "./App.scss";
 
 function App() {
@@ -74,16 +76,17 @@ function App() {
   );
 
   const { isDead } = useHealth();
-  const { setIsInventoryOpen } = gameState;
+  const { setIsInventoryOpen, setActiveFurnaceKey } = gameState;
 
   useEffect(() => {
     if (!isDead) return;
     inventoryStore.returnAllTempItems();
     setIsInventoryOpen(false);
+    setActiveFurnaceKey(null);
     if (!IS_MOBILE && controlsRef.current) {
       controlsRef.current.unlock();
     }
-  }, [isDead, setIsInventoryOpen]);
+  }, [isDead, setIsInventoryOpen, setActiveFurnaceKey]);
 
   const getSafeSpawnPos = () => {
     const spawnGrid = Math.floor(MAP_SIZE / 2);
@@ -130,6 +133,7 @@ function App() {
     if (controlsRef.current) controlsRef.current.unlock();
     inventoryStore.returnAllTempItems();
     gameState.setIsInventoryOpen(false);
+    gameState.setActiveFurnaceKey(null);
 
     if (healthStore.isDead) {
       playerPosRef.current = getSafeSpawnPos();
@@ -167,6 +171,7 @@ function App() {
             !gameState.isMenuVisible &&
             !gameState.isPaused &&
             !gameState.isInventoryOpen &&
+            !gameState.activeFurnaceKey &&
             !isDead &&
             !document.pointerLockElement
           ) {
@@ -191,6 +196,7 @@ function App() {
 
               inventoryStore.init(world.inventory);
               blockStore.init(world.modified_blocks);
+              furnaceStore.init();
               healthStore.init();
 
               gameState.setCurrentWorld(world);
@@ -205,6 +211,7 @@ function App() {
         {gameState.isPaused &&
           !isDead &&
           !gameState.isInventoryOpen &&
+          !gameState.activeFurnaceKey &&
           gameState.isGameStarted &&
           !gameState.isMenuVisible && (
             <PauseMenu
@@ -228,13 +235,27 @@ function App() {
             <InventoryModal onClose={gameState.closeInventory} />
           )}
 
+        {gameState.activeFurnaceKey &&
+          !isDead &&
+          gameState.isGameStarted &&
+          !gameState.isMenuVisible && (
+            <FurnaceModal
+              furnaceKey={gameState.activeFurnaceKey}
+              onClose={gameState.closeFurnace}
+            />
+          )}
+
         <GameOverlay
           showFPS={gameState.showFPS}
           fpsTextRef={gameState.fpsTextRef as RefObject<HTMLDivElement>}
           isPaused={gameState.isPaused || isDead}
           isGameStarted={gameState.isGameStarted}
           isMenuVisible={gameState.isMenuVisible}
-          isInventoryOpen={gameState.isInventoryOpen || isDead}
+          isInventoryOpen={
+            gameState.isInventoryOpen ||
+            Boolean(gameState.activeFurnaceKey) ||
+            isDead
+          }
           isPointerLocked={gameState.isPointerLocked}
           onOpenMenu={gameState.handleUnlock}
           onOpenInventory={gameState.openInventory}
@@ -242,7 +263,11 @@ function App() {
 
         <GameScene
           isPaused={gameState.isPaused || isDead}
-          isInventoryOpen={gameState.isInventoryOpen || isDead}
+          isInventoryOpen={
+            gameState.isInventoryOpen ||
+            Boolean(gameState.activeFurnaceKey) ||
+            isDead
+          }
           isGameStarted={gameState.isGameStarted}
           isGenerating={gameState.isGenerating}
           timeRef={timeRef}
@@ -261,6 +286,7 @@ function App() {
           handleChunkChange={handleChunkChange}
           isReady={isReady}
           onOpenInventory={gameState.openInventory}
+          onOpenFurnace={gameState.openFurnace}
           setIsPointerLocked={gameState.setIsPointerLocked}
         />
       </div>

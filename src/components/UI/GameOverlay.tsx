@@ -111,7 +111,6 @@ export const GameOverlay = ({
   };
 
   const handleJoystickMove = (e: React.TouchEvent) => {
-    e.preventDefault();
     if (touchId.current === null) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const touch = e.changedTouches[i];

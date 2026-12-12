@@ -15,11 +15,17 @@ import {
   BLOCK_TORCH_SOUTH,
   BLOCK_TORCH_NORTH,
   BLOCK_CRAFTING_TABLE,
+  BLOCK_FURNACE,
+  BLOCK_FURNACE_NORTH,
+  BLOCK_FURNACE_WEST,
+  BLOCK_FURNACE_EAST,
+  isFurnaceBlock,
   isTorchBlock,
   isPlaceableItem,
   getMiningSpeedMultiplier,
   isWaterBlock,
 } from "../../../utils/constants";
+import { getFurnaceKey } from "../../../store/furnaceStore";
 import { mobileControls } from "../../../utils/mobileControls";
 import { BOTTOM_STONE_Y, BOTTOM_FLOOR_Y } from "../../../utils/terrain";
 
@@ -50,6 +56,7 @@ interface UsePlayerMiningProps {
   posRef: React.MutableRefObject<{ x: number; y: number; z: number }>;
   outlineMeshRef: React.RefObject<THREE.LineSegments | null>;
   onOpenCraftingTable?: () => void;
+  onOpenFurnace?: (furnaceKey: string) => void;
 }
 
 export function usePlayerMining({
@@ -63,6 +70,7 @@ export function usePlayerMining({
   posRef,
   outlineMeshRef,
   onOpenCraftingTable,
+  onOpenFurnace,
 }: UsePlayerMiningProps) {
   const mineProgress = useRef(0);
   const mineTarget = useRef<THREE.Vector3 | null>(null);
@@ -235,6 +243,15 @@ export function usePlayerMining({
               if (!IS_MOBILE) isBuildingRef.current = false;
               onOpenCraftingTable?.();
             }
+          } else if (isFurnaceBlock(hit.blockType)) {
+            if (
+              !blockInteractUntilReleaseRef.current &&
+              now >= craftingCooldownUntilRef.current
+            ) {
+              blockInteractUntilReleaseRef.current = true;
+              if (!IS_MOBILE) isBuildingRef.current = false;
+              onOpenFurnace?.(getFurnaceKey(hit.x, hit.y, hit.z));
+            }
           } else {
             const placeX = hit.x + hit.normal.x;
             const placeY = hit.y + hit.normal.y;
@@ -302,11 +319,23 @@ export function usePlayerMining({
                     blockInteractUntilReleaseRef.current = true;
                   }
                 } else if (!isIntersecting) {
-                  onBlockPlace(placeX, placeY, placeZ, activeItem.blockType);
-                  blockInteractUntilReleaseRef.current = true;
-                  if (activeItem.blockType === BLOCK_CRAFTING_TABLE) {
+                  let blockToPlace = activeItem.blockType;
+
+                  if (activeItem.blockType === BLOCK_FURNACE) {
+                    if (Math.abs(rayDir.x) > Math.abs(rayDir.z)) {
+                      blockToPlace =
+                        rayDir.x > 0 ? BLOCK_FURNACE_WEST : BLOCK_FURNACE_EAST;
+                    } else {
+                      blockToPlace =
+                        rayDir.z > 0 ? BLOCK_FURNACE_NORTH : BLOCK_FURNACE;
+                    }
+                    craftingCooldownUntilRef.current = now + 350;
+                  } else if (activeItem.blockType === BLOCK_CRAFTING_TABLE) {
                     craftingCooldownUntilRef.current = now + 350;
                   }
+
+                  onBlockPlace(placeX, placeY, placeZ, blockToPlace);
+                  blockInteractUntilReleaseRef.current = true;
                   inventoryStore.consumeActiveItem();
                   if (!IS_MOBILE) placeCooldownRef.current = 0.2;
                 }

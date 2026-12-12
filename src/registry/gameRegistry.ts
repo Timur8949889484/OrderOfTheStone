@@ -12,8 +12,9 @@ export interface AtlasSlots {
   sideX: number;
   sideZ: number;
   bottom: number;
+  frontFace?: 0 | 1 | 4 | 5;
+  frontSlot?: number;
 }
-
 export interface BlockDef {
   id: number;
   solid: boolean;
@@ -64,6 +65,16 @@ export const BLOCK_WATER_FLOW_5 = 22;
 export const BLOCK_WATER_FLOW_6 = 23;
 export const BLOCK_WATER_FLOW_7 = 24;
 export const BLOCK_WATER_FALL = 25;
+export const BLOCK_FURNACE = 26;
+export const BLOCK_FURNACE_NORTH = 27;
+export const BLOCK_FURNACE_WEST = 28;
+export const BLOCK_FURNACE_EAST = 29;
+export const BLOCK_FURNACE_ON_SOUTH = 30;
+export const BLOCK_FURNACE_ON_NORTH = 31;
+export const BLOCK_FURNACE_ON_WEST = 32;
+export const BLOCK_FURNACE_ON_EAST = 33;
+export const BLOCK_GOLD_ORE = 34;
+export const BLOCK_DIAMOND_ORE = 35;
 
 // --- ID ПРЕДМЕТОВ И ИНСТРУМЕНТОВ ---
 export const ITEM_COAL = 100;
@@ -78,6 +89,27 @@ export const ITEM_STONE_AXE = 108;
 export const ITEM_STONE_SHOVEL = 109;
 export const ITEM_STONE_SWORD = 110;
 export const ITEM_STONE_HOE = 111;
+export const ITEM_IRON_INGOT = 112;
+export const ITEM_GOLD_INGOT = 113;
+export const ITEM_DIAMOND = 114;
+
+export const ITEM_GOLDEN_PICKAXE = 115;
+export const ITEM_GOLDEN_AXE = 116;
+export const ITEM_GOLDEN_SHOVEL = 117;
+export const ITEM_GOLDEN_SWORD = 118;
+export const ITEM_GOLDEN_HOE = 119;
+
+export const ITEM_DIAMOND_PICKAXE = 120;
+export const ITEM_DIAMOND_AXE = 121;
+export const ITEM_DIAMOND_SHOVEL = 122;
+export const ITEM_DIAMOND_SWORD = 123;
+export const ITEM_DIAMOND_HOE = 124;
+
+export const ITEM_IRON_PICKAXE = 125;
+export const ITEM_IRON_AXE = 126;
+export const ITEM_IRON_SHOVEL = 127;
+export const ITEM_IRON_SWORD = 128;
+export const ITEM_IRON_HOE = 129;
 
 const uniformSlots = (slot: number): AtlasSlots => ({
   top: slot,
@@ -192,6 +224,27 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     sound: "stone",
     atlasSlots: uniformSlots(9),
   },
+  [BLOCK_GOLD_ORE]: {
+    id: BLOCK_GOLD_ORE,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.5,
+    preferredTool: "pickaxe",
+    sound: "stone",
+    atlasSlots: uniformSlots(23),
+  },
+  [BLOCK_DIAMOND_ORE]: {
+    id: BLOCK_DIAMOND_ORE,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.8,
+    preferredTool: "pickaxe",
+    sound: "stone",
+    dropId: ITEM_DIAMOND,
+    atlasSlots: uniformSlots(24),
+  },
   [BLOCK_OAK_PLANKS]: {
     id: BLOCK_OAK_PLANKS,
     solid: true,
@@ -250,6 +303,43 @@ for (const id of WATER_IDS) {
   };
 }
 
+const FURNACE_VARIANTS: readonly [
+  id: number,
+  frontFace: 0 | 1 | 4 | 5,
+  lit: boolean,
+][] = [
+  [BLOCK_FURNACE, 4, false],
+  [BLOCK_FURNACE_NORTH, 5, false],
+  [BLOCK_FURNACE_WEST, 1, false],
+  [BLOCK_FURNACE_EAST, 0, false],
+  [BLOCK_FURNACE_ON_SOUTH, 4, true],
+  [BLOCK_FURNACE_ON_NORTH, 5, true],
+  [BLOCK_FURNACE_ON_WEST, 1, true],
+  [BLOCK_FURNACE_ON_EAST, 0, true],
+];
+
+for (const [id, frontFace, lit] of FURNACE_VARIANTS) {
+  BLOCK_REGISTRY[id] = {
+    id,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 1.4,
+    preferredTool: "pickaxe",
+    sound: "stone",
+    dropId: BLOCK_FURNACE,
+    lightLevel: lit ? 13 : undefined,
+    atlasSlots: {
+      top: 19,
+      bottom: 19,
+      sideX: 20,
+      sideZ: 20,
+      frontFace,
+      frontSlot: lit ? 22 : 21,
+    },
+  };
+}
+
 export const ITEM_REGISTRY: Record<number, ItemDef> = {
   [ITEM_COAL]: { id: ITEM_COAL, maxStack: 64 },
   [ITEM_STICK]: { id: ITEM_STICK, maxStack: 64 },
@@ -300,6 +390,84 @@ export const ITEM_REGISTRY: Record<number, ItemDef> = {
   },
   [ITEM_STONE_HOE]: {
     id: ITEM_STONE_HOE,
+    maxStack: 1,
+    tool: { category: "hoe", speedMultiplier: 1.0 },
+  },
+  [ITEM_IRON_INGOT]: { id: ITEM_IRON_INGOT, maxStack: 64 },
+  [ITEM_GOLD_INGOT]: { id: ITEM_GOLD_INGOT, maxStack: 64 },
+  [ITEM_DIAMOND]: { id: ITEM_DIAMOND, maxStack: 64 },
+  [ITEM_GOLDEN_PICKAXE]: {
+    id: ITEM_GOLDEN_PICKAXE,
+    maxStack: 1,
+    tool: { category: "pickaxe", speedMultiplier: 8.0 },
+  },
+  [ITEM_GOLDEN_AXE]: {
+    id: ITEM_GOLDEN_AXE,
+    maxStack: 1,
+    tool: { category: "axe", speedMultiplier: 8.0 },
+  },
+  [ITEM_GOLDEN_SHOVEL]: {
+    id: ITEM_GOLDEN_SHOVEL,
+    maxStack: 1,
+    tool: { category: "shovel", speedMultiplier: 8.0 },
+  },
+  [ITEM_GOLDEN_SWORD]: {
+    id: ITEM_GOLDEN_SWORD,
+    maxStack: 1,
+    tool: { category: "sword", speedMultiplier: 3.0 },
+  },
+  [ITEM_GOLDEN_HOE]: {
+    id: ITEM_GOLDEN_HOE,
+    maxStack: 1,
+    tool: { category: "hoe", speedMultiplier: 1.0 },
+  },
+  [ITEM_DIAMOND_PICKAXE]: {
+    id: ITEM_DIAMOND_PICKAXE,
+    maxStack: 1,
+    tool: { category: "pickaxe", speedMultiplier: 6.5 },
+  },
+  [ITEM_DIAMOND_AXE]: {
+    id: ITEM_DIAMOND_AXE,
+    maxStack: 1,
+    tool: { category: "axe", speedMultiplier: 6.5 },
+  },
+  [ITEM_DIAMOND_SHOVEL]: {
+    id: ITEM_DIAMOND_SHOVEL,
+    maxStack: 1,
+    tool: { category: "shovel", speedMultiplier: 6.5 },
+  },
+  [ITEM_DIAMOND_SWORD]: {
+    id: ITEM_DIAMOND_SWORD,
+    maxStack: 1,
+    tool: { category: "sword", speedMultiplier: 3.5 },
+  },
+  [ITEM_DIAMOND_HOE]: {
+    id: ITEM_DIAMOND_HOE,
+    maxStack: 1,
+    tool: { category: "hoe", speedMultiplier: 1.0 },
+  },
+  [ITEM_IRON_PICKAXE]: {
+    id: ITEM_IRON_PICKAXE,
+    maxStack: 1,
+    tool: { category: "pickaxe", speedMultiplier: 5.2 },
+  },
+  [ITEM_IRON_AXE]: {
+    id: ITEM_IRON_AXE,
+    maxStack: 1,
+    tool: { category: "axe", speedMultiplier: 5.2 },
+  },
+  [ITEM_IRON_SHOVEL]: {
+    id: ITEM_IRON_SHOVEL,
+    maxStack: 1,
+    tool: { category: "shovel", speedMultiplier: 5.2 },
+  },
+  [ITEM_IRON_SWORD]: {
+    id: ITEM_IRON_SWORD,
+    maxStack: 1,
+    tool: { category: "sword", speedMultiplier: 2.7 },
+  },
+  [ITEM_IRON_HOE]: {
+    id: ITEM_IRON_HOE,
     maxStack: 1,
     tool: { category: "hoe", speedMultiplier: 1.0 },
   },
@@ -369,4 +537,31 @@ export function getBlockDropId(blockType: number): number {
 
 export function getBlockSoundCategory(blockType: number): SoundCategory {
   return BLOCK_REGISTRY[blockType]?.sound ?? "stone";
+}
+
+export function isFurnaceBlock(blockType: number): boolean {
+  return blockType >= BLOCK_FURNACE && blockType <= BLOCK_FURNACE_ON_EAST;
+}
+
+export function isFurnaceLit(blockType: number): boolean {
+  return (
+    blockType >= BLOCK_FURNACE_ON_SOUTH && blockType <= BLOCK_FURNACE_ON_EAST
+  );
+}
+
+export function getFurnaceLitVariant(blockType: number, lit: boolean): number {
+  if (blockType >= BLOCK_FURNACE && blockType <= BLOCK_FURNACE_EAST) {
+    return lit ? blockType + 4 : blockType;
+  }
+  if (
+    blockType >= BLOCK_FURNACE_ON_SOUTH &&
+    blockType <= BLOCK_FURNACE_ON_EAST
+  ) {
+    return lit ? blockType : blockType - 4;
+  }
+  return blockType;
+}
+
+export function getBlockLightLevel(blockType: number): number {
+  return BLOCK_REGISTRY[blockType]?.lightLevel ?? 0;
 }

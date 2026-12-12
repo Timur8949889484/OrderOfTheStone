@@ -14,12 +14,20 @@ import { Clouds } from "../Clouds/Clouds";
 import { DayNightCycle } from "../DayNightCycle/DayNightCycle";
 import { FpsCounter } from "./FpsCounter";
 import { ParticleManager } from "./ParticleManager";
-import { MAP_SIZE, CHUNK_SIZE, IS_MOBILE } from "../../utils/constants";
+import {
+  BLOCK_SIZE,
+  MAP_SIZE,
+  CHUNK_SIZE,
+  IS_MOBILE,
+  isFurnaceBlock,
+} from "../../utils/constants";
+import { furnaceStore } from "../../store/furnaceStore";
 import { ItemDropManager } from "../Items/ItemDropManager";
 import { soundManager } from "../../utils/soundManager";
 import { updateWaterAnimation } from "../../utils/materials";
 import { waterFlow } from "../../utils/waterFlow";
 import { gameEvents } from "../../utils/gameEvents";
+import { HeldItem } from "../Player/HeldItem";
 
 export function GpuCompiler() {
   const { gl, scene, camera } = useThree();
@@ -67,6 +75,7 @@ interface GameSceneProps {
   isReady?: boolean;
   onOpenInventory?: (craftSize?: 2 | 3) => void;
   setIsPointerLocked?: (locked: boolean) => void;
+  onOpenFurnace?: (furnaceKey: string) => void;
 }
 
 function WaterAnimator({
@@ -89,6 +98,9 @@ function WaterAnimator({
   useFrame((_, delta) => {
     if (isPaused) return;
     const dt = Math.min(delta, 0.1);
+    if (isGenerating) {
+      furnaceStore.tick(dt);
+    }
     waterTimeRef.current += dt;
     updateWaterAnimation(waterTimeRef.current);
 
@@ -123,6 +135,7 @@ export const GameScene = ({
   playerPosRef,
   handleChunkChange,
   onOpenInventory,
+  onOpenFurnace,
   setIsPointerLocked,
 }: GameSceneProps) => {
   const handleMiningHit = useCallback(
@@ -133,11 +146,37 @@ export const GameScene = ({
     [],
   );
 
+  const swingSignalRef = useRef(0);
+
+  const handleBlockPlaceWithSwing = useCallback(
+    (x: number, y: number, z: number, blockType: number) => {
+      swingSignalRef.current += 1;
+      onBlockPlace(x, y, z, blockType);
+    },
+    [onBlockPlace],
+  );
+
   const handleBlockBreakWithParticles = useCallback(
     (x: number, y: number, z: number, blockType: number = 2) => {
       soundManager.playBreak(blockType);
       gameEvents.emit("spawn-break-particles", { x, y, z, blockType });
       onBlockBreak(x, y, z);
+      if (isFurnaceBlock(blockType)) {
+        const contents = furnaceStore.removeFurnace(x, y, z);
+        for (const item of contents) {
+          gameEvents.emit("drop-item", {
+            blockType: item.blockType,
+            count: item.count,
+            pickupDelay: 0.3,
+            x: Math.round(x) * BLOCK_SIZE,
+            y: (Math.round(y) - 0.5) * BLOCK_SIZE,
+            z: Math.round(z) * BLOCK_SIZE,
+            vx: (Math.random() - 0.5) * 2.5,
+            vy: 3.5 + Math.random() * 1.5,
+            vz: (Math.random() - 0.5) * 2.5,
+          });
+        }
+      }
       gameEvents.emit("block-broken", {
         x: Math.round(x),
         y: Math.round(y),
@@ -199,9 +238,16 @@ export const GameScene = ({
         seed={currentWorldSeed}
         posRef={playerPosRef}
         onBlockBreak={handleBlockBreakWithParticles}
-        onBlockPlace={onBlockPlace}
         onMiningHit={handleMiningHit}
         onOpenInventory={onOpenInventory}
+        onOpenFurnace={onOpenFurnace}
+        onBlockPlace={handleBlockPlaceWithSwing}
+      />
+      <HeldItem
+        visible={isGameStarted && !isInventoryOpen}
+        isPaused={isPaused || isInventoryOpen || !isGameStarted}
+        playerPosRef={playerPosRef}
+        swingSignalRef={swingSignalRef}
       />
 
       {!IS_MOBILE && (

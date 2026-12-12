@@ -10,6 +10,15 @@ export const useGameState = (
 ) => {
   const [isPaused, setIsPaused] = useState(true);
   const [isInventoryOpen, setIsInventoryOpen] = useState(false);
+  const [activeFurnaceKey, _setActiveFurnaceKey] = useState<string | null>(
+    null,
+  );
+  const activeFurnaceKeyRef = useRef<string | null>(null);
+
+  const setActiveFurnaceKey = (key: string | null) => {
+    activeFurnaceKeyRef.current = key;
+    _setActiveFurnaceKey(key);
+  };
   const [isPointerLocked, setIsPointerLocked] = useState(false);
   const [showFPS, setShowFPS] = useState(false);
   const [canResume, setCanResume] = useState(true);
@@ -78,6 +87,7 @@ export const useGameState = (
     isInventoryOpenRef.current = false;
     setIsInventoryOpen(false);
     enterFullscreen();
+    setActiveFurnaceKey(null);
 
     if (IS_MOBILE) {
       setIsPaused(false);
@@ -93,6 +103,7 @@ export const useGameState = (
     isInventoryOpenRef.current = false;
     setIsInventoryOpen(false);
     enterFullscreen();
+    setActiveFurnaceKey(null);
 
     if (IS_MOBILE) {
       setIsPaused(false);
@@ -105,7 +116,7 @@ export const useGameState = (
     setIsPointerLocked(false);
     startUnlockCooldown();
 
-    if (isInventoryOpenRef.current) {
+    if (isInventoryOpenRef.current || activeFurnaceKeyRef.current !== null) {
       return;
     }
 
@@ -140,6 +151,27 @@ export const useGameState = (
     }
   };
 
+  const openFurnace = (furnaceKey: string) => {
+    isInventoryOpenRef.current = false;
+    setIsInventoryOpen(false);
+    setActiveFurnaceKey(furnaceKey);
+
+    if (!IS_MOBILE && controlsRef.current) {
+      controlsRef.current.unlock();
+    }
+  };
+
+  const closeFurnace = () => {
+    inventoryStore.returnAllTempItems();
+    setActiveFurnaceKey(null);
+
+    if (IS_MOBILE) {
+      enterFullscreen();
+    } else {
+      tryLockPointer();
+    }
+  };
+
   return {
     isPaused,
     setIsPaused,
@@ -166,5 +198,9 @@ export const useGameState = (
     handleMenuComplete,
     handleResume,
     handleUnlock,
+    activeFurnaceKey,
+    setActiveFurnaceKey,
+    openFurnace,
+    closeFurnace,
   };
 };

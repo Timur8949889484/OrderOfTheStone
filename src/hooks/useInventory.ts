@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import {
   inventoryStore,
   type InventorySlot,
+  type GhostCraftCell,
   HOTBAR_SIZE,
 } from "../store/inventoryStore";
 import { IS_MOBILE } from "../utils/constants";
@@ -13,6 +14,9 @@ export function useInventory() {
   const [craftSlots, setCraftSlots] = useState<(InventorySlot | null)[]>(
     inventoryStore.craftSlots,
   );
+  const [ghostCraftSlots, setGhostCraftSlots] = useState<
+    (GhostCraftCell | null)[]
+  >(inventoryStore.ghostCraftSlots);
   const [craftSize, setCraftSize] = useState<2 | 3>(inventoryStore.craftSize);
   const [craftResult, setCraftResult] = useState<InventorySlot | null>(
     inventoryStore.getCraftResult(),
@@ -31,6 +35,7 @@ export function useInventory() {
     const handleUpdate = () => {
       setSlots([...inventoryStore.slots]);
       setCraftSlots([...inventoryStore.craftSlots]);
+      setGhostCraftSlots([...inventoryStore.ghostCraftSlots]); // <-- добавить
       setCraftSize(inventoryStore.craftSize);
       setCraftResult(inventoryStore.getCraftResult());
       setCursorItem(
@@ -73,6 +78,7 @@ export function useInventory() {
     slots,
     hotbarSlots: slots.slice(0, HOTBAR_SIZE),
     craftSlots,
+    ghostCraftSlots, // <-- добавить
     craftSize,
     craftResult,
     cursorItem,

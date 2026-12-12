@@ -1,6 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInventory } from "../../../hooks/useInventory";
 import {
+  CRAFTING_RECIPES,
+  getRecipeGridPattern,
+} from "../../../utils/craftingRecipes";
+import {
   inventoryStore,
   HOTBAR_SIZE,
   TORCH_COOLDOWN_MS,
@@ -17,6 +21,7 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
   const {
     slots,
     craftSlots,
+    ghostCraftSlots,
     craftSize,
     craftResult,
     cursorItem,
@@ -25,6 +30,12 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
   } = useInventory();
   const [, setIconTick] = useState(0);
   const [singleMode, setSingleMode] = useState(false);
+  const [isBookOpen, setIsBookOpen] = useState(false);
+
+  const visibleRecipes = CRAFTING_RECIPES.filter(
+    (recipe) => getRecipeGridPattern(recipe, craftSize) !== null,
+  );
+
   const cursorRef = useRef<HTMLDivElement>(null);
   const pointerPosRef = useRef({ x: -9999, y: -9999 });
   const cooldownRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -139,10 +150,17 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
 
   const renderCraftSlot = (index: number) => {
     const slot = craftSlots[index];
+    const ghost = !slot ? ghostCraftSlots[index] : null;
+    const ghostClass = ghost
+      ? ghost.missing
+        ? "ghost-missing"
+        : "ghost-available"
+      : "";
+
     return (
       <div
         key={`craft-${index}`}
-        className="inv-slot"
+        className={`inv-slot ${ghostClass}`}
         onPointerDown={(e) => {
           e.stopPropagation();
           pointerPosRef.current = { x: e.clientX, y: e.clientY };
@@ -151,7 +169,7 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
         }}
         onContextMenu={(e) => e.preventDefault()}
       >
-        {slot && (
+        {slot ? (
           <>
             <img
               src={getBlockIconUrl(slot.blockType)}
@@ -163,6 +181,15 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
               <span className="inv-slot-count">{slot.count}</span>
             )}
           </>
+        ) : (
+          ghost && (
+            <img
+              src={getBlockIconUrl(ghost.blockType)}
+              alt=""
+              className="inv-slot-item ghost-item"
+              draggable={false}
+            />
+          )
         )}
       </div>
     );
@@ -187,112 +214,170 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
       onContextMenu={(e) => e.preventDefault()}
     >
       <div
-        className="inventory-window"
+        className={`inventory-layout ${isBookOpen ? "has-recipe-book" : ""}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="inventory-header">
-          <span className="inventory-title">
-            {craftSize === 3 ? "ВЕРСТАК" : "ИНВЕНТАРЬ"}
-          </span>
+        {isBookOpen && (
+          <div className="recipe-book-panel">
+            <div className="recipe-book-header">РЕЦЕПТЫ</div>
+            <div className="recipe-book-grid">
+              {visibleRecipes.map((recipe, idx) => {
+                const canCraft = inventoryStore.canCraftRecipe(recipe);
+                return (
+                  <button
+                    key={`${recipe.result.itemId}-${idx}`}
+                    type="button"
+                    className={`inv-slot recipe-slot ${
+                      canCraft ? "craftable" : "uncraftable"
+                    }`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      inventoryStore.applyRecipe(recipe, e.shiftKey);
+                    }}
+                  >
+                    <img
+                      src={getBlockIconUrl(recipe.result.itemId)}
+                      alt=""
+                      className="inv-slot-item"
+                      draggable={false}
+                    />
+                    {recipe.result.count > 1 && (
+                      <span className="inv-slot-count">
+                        {recipe.result.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
-          <div className="inventory-header-right">
-            {IS_MOBILE && (
+        <div className="inventory-window">
+          <div className="inventory-header">
+            <span className="inventory-title">
+              {craftSize === 3 ? "ВЕРСТАК" : "ИНВЕНТАРЬ"}
+            </span>
+
+            <div className="inventory-header-right">
+              {IS_MOBILE && (
+                <button
+                  type="button"
+                  className={`inv-mode-btn ${singleMode ? "active" : ""}`}
+                  onClick={() => setSingleMode((v) => !v)}
+                >
+                  {singleMode ? "По 1" : "Всё"}
+                </button>
+              )}
+              {IS_MOBILE && cursorItem && (
+                <div className="inv-held-preview">
+                  <img
+                    src={getBlockIconUrl(cursorItem.blockType)}
+                    alt=""
+                    className="inv-slot-item"
+                    draggable={false}
+                  />
+                  {cursorItem.count > 1 && (
+                    <span className="inv-slot-count">{cursorItem.count}</span>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
-                className={`inv-mode-btn ${singleMode ? "active" : ""}`}
-                onClick={() => setSingleMode((v) => !v)}
+                className="inventory-close-btn"
+                onClick={onClose}
               >
-                {singleMode ? "По 1" : "Всё"}
+                ✕
               </button>
-            )}
-            {IS_MOBILE && cursorItem && (
-              <div className="inv-held-preview">
-                <img
-                  src={getBlockIconUrl(cursorItem.blockType)}
-                  alt=""
-                  className="inv-slot-item"
-                  draggable={false}
-                />
-                {cursorItem.count > 1 && (
-                  <span className="inv-slot-count">{cursorItem.count}</span>
-                )}
-              </div>
-            )}
+              {cursorItem && (
+                <button
+                  type="button"
+                  className="inv-drop-btn"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const dropped = inventoryStore.takeCursorItem();
+                    if (dropped) {
+                      window.dispatchEvent(
+                        new CustomEvent("player-drop-specific", {
+                          detail: dropped,
+                        }),
+                      );
+                    }
+                  }}
+                >
+                  Выбросить
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Секция крафта */}
+          <div className="crafting-section">
             <button
               type="button"
-              className="inventory-close-btn"
-              onClick={onClose}
+              className={`recipe-book-btn ${isBookOpen ? "active" : ""}`}
+              title="Книга рецептов"
+              onClick={() => setIsBookOpen((v) => !v)}
             >
-              ✕
-            </button>
-            {cursorItem && (
-              <button
-                type="button"
-                className="inv-drop-btn"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  const dropped = inventoryStore.takeCursorItem();
-                  if (dropped) {
-                    window.dispatchEvent(
-                      new CustomEvent("player-drop-specific", {
-                        detail: dropped,
-                      }),
-                    );
-                  }
-                }}
+              <svg
+                viewBox="0 0 16 16"
+                className="recipe-book-icon"
+                shapeRendering="crispEdges"
               >
-                Выбросить
-              </button>
-            )}
+                <rect x="2" y="2" width="11" height="12" fill="#3a6b2c" />
+                <rect x="3" y="3" width="9" height="10" fill="#52943e" />
+                <rect x="2" y="2" width="2" height="12" fill="#27471d" />
+                <rect x="11" y="4" width="3" height="9" fill="#e6dec8" />
+                <rect x="12" y="5" width="2" height="7" fill="#fff9eb" />
+                <rect x="5" y="5" width="5" height="2" fill="#d9c66c" />
+              </svg>
+            </button>
+
+            <div
+              className="crafting-grid"
+              style={{
+                gridTemplateColumns: `repeat(${craftSize}, var(--inv-slot-size))`,
+              }}
+            >
+              {craftSlots.map((_, idx) => renderCraftSlot(idx))}
+            </div>
+
+            <div className="crafting-arrow">➜</div>
+
+            <div
+              className={`inv-slot craft-result-slot ${craftResult ? "has-result" : ""}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                pointerPosRef.current = { x: e.clientX, y: e.clientY };
+                inventoryStore.takeCraftResult(e.shiftKey);
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              {craftResult && (
+                <>
+                  <img
+                    src={getBlockIconUrl(craftResult.blockType)}
+                    alt=""
+                    className="inv-slot-item"
+                    draggable={false}
+                  />
+                  {craftResult.count > 1 && (
+                    <span className="inv-slot-count">{craftResult.count}</span>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Секция крафта */}
-        <div className="crafting-section">
-          <div
-            className="crafting-grid"
-            style={{
-              gridTemplateColumns: `repeat(${craftSize}, var(--inv-slot-size))`,
-            }}
-          >
-            {craftSlots.map((_, idx) => renderCraftSlot(idx))}
+          <div className="inventory-grid backpack-grid">
+            {backpackIndices.map((idx) => renderSlot(idx, false))}
           </div>
 
-          <div className="crafting-arrow">➜</div>
+          <div className="inventory-divider" />
 
-          <div
-            className={`inv-slot craft-result-slot ${craftResult ? "has-result" : ""}`}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              pointerPosRef.current = { x: e.clientX, y: e.clientY };
-              inventoryStore.takeCraftResult(e.shiftKey);
-            }}
-            onContextMenu={(e) => e.preventDefault()}
-          >
-            {craftResult && (
-              <>
-                <img
-                  src={getBlockIconUrl(craftResult.blockType)}
-                  alt=""
-                  className="inv-slot-item"
-                  draggable={false}
-                />
-                {craftResult.count > 1 && (
-                  <span className="inv-slot-count">{craftResult.count}</span>
-                )}
-              </>
-            )}
+          <div className="inventory-grid hotbar-grid">
+            {hotbarIndices.map((idx) => renderSlot(idx, true))}
           </div>
-        </div>
-
-        <div className="inventory-grid backpack-grid">
-          {backpackIndices.map((idx) => renderSlot(idx, false))}
-        </div>
-
-        <div className="inventory-divider" />
-
-        <div className="inventory-grid hotbar-grid">
-          {hotbarIndices.map((idx) => renderSlot(idx, true))}
         </div>
       </div>
 

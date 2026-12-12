@@ -11,6 +11,8 @@ import {
   BLOCK_IRON_ORE,
   STONE_DEPTH,
   WATER_LEVEL,
+  BLOCK_GOLD_ORE,
+  BLOCK_DIAMOND_ORE,
 } from "./constants";
 
 let currentWorldSeed = "default_seed";
@@ -23,6 +25,8 @@ let caveNoiseB = createNoise3D();
 let cavernNoise = createNoise3D();
 let coalNoise = createNoise3D();
 let ironNoise = createNoise3D();
+let goldNoise = createNoise3D();
+let diamondNoise = createNoise3D();
 const heightCache = new Map<string, number>();
 
 interface LakeData {
@@ -54,6 +58,8 @@ export function initTerrainSeed(seed: string) {
   cavernNoise = createNoise3D(alea(`${seed}_cavern`));
   coalNoise = createNoise3D(alea(`${seed}_coal`));
   ironNoise = createNoise3D(alea(`${seed}_iron`));
+  goldNoise = createNoise3D(alea(`${seed}_gold`));
+  diamondNoise = createNoise3D(alea(`${seed}_diamond`));
 
   heightCache.clear();
   lakeCache.clear();
@@ -238,23 +244,35 @@ export function isCaveAt(
   }
 
   // Редкие, но широкие соединительные проходы между залами
+  // Редкие, но широкие соединительные проходы между залами
   const n1 = caveNoiseA(wx * 0.025, wy * 0.036, wz * 0.025);
+  const n1Sq = n1 * n1;
+  if (n1Sq >= 0.017) return false;
+
   const n2 = caveNoiseB(wx * 0.025, wy * 0.036, wz * 0.025);
+  return n1Sq + n2 * n2 < 0.017;
   const tunnel = n1 * n1 + n2 * n2;
 
   return tunnel < 0.017;
 }
 
 export function getStoneOrOre(wx: number, wy: number, wz: number): number {
-  // Железо спавнится примерно в 2 раза реже (порог 0.77 вместо 0.70)
-  if (wy <= 2) {
-    const iron = ironNoise(wx * 0.17 - 500, wy * 0.17 + 200, wz * 0.17 - 500);
-    if (iron > 0.77) return BLOCK_IRON_ORE;
-  }
+  // ТЕСТОВЫЙ РЕЖИМ: частый спавн всех руд на любой глубине камня
+  const diamond = diamondNoise(
+    wx * 0.14 + 900,
+    wy * 0.14 - 400,
+    wz * 0.14 + 900,
+  );
+  if (diamond > 0.54) return BLOCK_DIAMOND_ORE;
 
-  // Уголь генерируется во всей толще камня
-  const coal = coalNoise(wx * 0.16 + 300, wy * 0.16, wz * 0.16 + 300);
-  if (coal > 0.64) return BLOCK_COAL_ORE;
+  const gold = goldNoise(wx * 0.14 - 800, wy * 0.14 + 300, wz * 0.14 + 400);
+  if (gold > 0.52) return BLOCK_GOLD_ORE;
+
+  const iron = ironNoise(wx * 0.15 - 500, wy * 0.15 + 200, wz * 0.15 - 500);
+  if (iron > 0.5) return BLOCK_IRON_ORE;
+
+  const coal = coalNoise(wx * 0.15 + 300, wy * 0.15, wz * 0.15 + 300);
+  if (coal > 0.48) return BLOCK_COAL_ORE;
 
   return BLOCK_STONE;
 }

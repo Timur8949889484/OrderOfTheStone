@@ -4,6 +4,7 @@ import {
   getDirtDepth,
   initTerrainSeed,
   buildTree,
+  getTreeData,
   buildYggdrasils,
   isSandSurface,
   isCaveAt,
@@ -30,8 +31,7 @@ import {
   getWaterSurfaceRatio,
   BLOCK_WATER_FALL,
 } from "../../utils/constants";
-import { getBlockDef } from "../../registry/gameRegistry";
-
+import { getBlockDef, getBlockLightLevel } from "../../registry/gameRegistry";
 
 const H = BLOCK_SIZE / 2;
 const LIGHT_PAD = 12;
@@ -189,10 +189,7 @@ function ensureBuffers(_w: number, _d: number, total3DCells: number) {
     blockQueue = new Int32Array(total3DCells * 4);
     blockTypeMap = new Uint8Array(total3DCells);
   } else {
-    lightMap.fill(0);
     blockLightMap.fill(0);
-    queue.fill(0);
-    blockQueue.fill(0);
     blockTypeMap.fill(0);
   }
 }
@@ -201,7 +198,7 @@ function getSlotUV(matIdx: number) {
   const col = matIdx % 4;
   const row = Math.floor(matIdx / 4);
   const CELL_U = 0.25;
-  const CELL_V = 0.2;
+  const CELL_V = 1 / 7;
   const PAD_U = CELL_U * 0.25;
   const PAD_V = CELL_V * 0.25;
   const INSET_UV = 0.0005;
@@ -434,9 +431,12 @@ self.onmessage = (event: MessageEvent) => {
 
     const NORMAL_RADIUS = 28;
     for (let x = -NORMAL_RADIUS; x < chunkSize + NORMAL_RADIUS; x++) {
+      const wX = chunkX * chunkSize + x;
+      if (Math.abs(wX) % 2 === 1) continue;
       for (let z = -NORMAL_RADIUS; z < chunkSize + NORMAL_RADIUS; z++) {
-        const wX = chunkX * chunkSize + x,
-          wZ = chunkZ * chunkSize + z;
+        const wZ = chunkZ * chunkSize + z;
+        if (Math.abs(wZ) % 2 === 1) continue;
+        if (!getTreeData(wX, wZ)) continue;
         buildTree(wX, getSurfaceHeight(wX, wZ) + 1, wZ, setBlock);
       }
     }
@@ -490,12 +490,13 @@ self.onmessage = (event: MessageEvent) => {
         const idx3d = get3DIndex(lx, by, lz);
         blockTypeMap[idx3d] = btype;
 
-        if (isTorchBlock(btype) && bTail + 4 <= blockQueue.length) {
-          blockLightMap[idx3d] = 14;
+        const lightLvl = getBlockLightLevel(btype);
+        if (lightLvl > 0 && bTail + 4 <= blockQueue.length) {
+          blockLightMap[idx3d] = lightLvl;
           blockQueue[bTail++] = lx;
           blockQueue[bTail++] = by;
           blockQueue[bTail++] = lz;
-          blockQueue[bTail++] = 14;
+          blockQueue[bTail++] = lightLvl;
         }
       }
     }
@@ -888,13 +889,16 @@ self.onmessage = (event: MessageEvent) => {
 
           if (shouldDraw) {
             const matIdx =
-              f === 2
-                ? matTop
-                : f === 3
-                  ? matBottom
-                  : f < 2
-                    ? matSideX
-                    : matSideZ;
+              def.atlasSlots.frontFace === f &&
+              def.atlasSlots.frontSlot !== undefined
+                ? def.atlasSlots.frontSlot
+                : f === 2
+                  ? matTop
+                  : f === 3
+                    ? matBottom
+                    : f < 2
+                      ? matSideX
+                      : matSideZ;
             const vOffset = buffer.pos.length / 3;
 
             const skyIntensity = Math.pow(getSkyLight(nx, ny, nz) / 15.0, 1.8);

@@ -38,6 +38,7 @@ interface PlayerProps {
   onBlockPlace: (x: number, y: number, z: number, blockType: number) => void;
   onMiningHit: (x: number, y: number, z: number, blockType?: number) => void;
   onOpenInventory?: (craftSize?: 2 | 3) => void;
+  onOpenFurnace?: (furnaceKey: string) => void;
 }
 
 const EYE_HEIGHT = 2.4;
@@ -61,6 +62,7 @@ export function Player({
   onBlockPlace,
   onMiningHit,
   onOpenInventory,
+  onOpenFurnace,
 }: PlayerProps) {
   const { camera, scene } = useThree();
   const wasUnderwaterRef = useRef(false);
@@ -182,6 +184,7 @@ export function Player({
     posRef,
     outlineMeshRef,
     onOpenCraftingTable: () => onOpenInventory?.(3),
+    onOpenFurnace,
   });
   useMobileCamera(camera, isPaused);
 

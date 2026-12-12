@@ -31,12 +31,34 @@ import {
   isPlaceableItem,
   FOG_START,
   FOG_END,
+  BLOCK_FURNACE,
+  isFurnaceBlock,
+  BLOCK_GOLD_ORE,
+  BLOCK_DIAMOND_ORE,
+  ITEM_IRON_INGOT,
+  ITEM_GOLD_INGOT,
+  ITEM_DIAMOND,
+  ITEM_GOLDEN_PICKAXE,
+  ITEM_GOLDEN_AXE,
+  ITEM_GOLDEN_SHOVEL,
+  ITEM_GOLDEN_SWORD,
+  ITEM_GOLDEN_HOE,
+  ITEM_DIAMOND_PICKAXE,
+  ITEM_DIAMOND_AXE,
+  ITEM_DIAMOND_SHOVEL,
+  ITEM_DIAMOND_SWORD,
+  ITEM_DIAMOND_HOE,
+  ITEM_IRON_PICKAXE,
+  ITEM_IRON_AXE,
+  ITEM_IRON_SHOVEL,
+  ITEM_IRON_SWORD,
+  ITEM_IRON_HOE,
 } from "./constants";
 
 const textureLoader = new THREE.TextureLoader();
 const BASE_URL = import.meta.env.BASE_URL;
 const ATLAS_COLS = 4;
-const ATLAS_ROWS = 5;
+const ATLAS_ROWS = 7;
 
 export const customFogUniforms = {
   fogColor: { value: new THREE.Color("#87CEEB") },
@@ -63,6 +85,11 @@ const TEXTURE_URLS = {
   craftingSide: `${BASE_URL}textures/Crafting_table/Crafting_table_side_(texture).webp`,
   craftingSide1: `${BASE_URL}textures/Crafting_table/Crafting_table_side1_(texture).webp`,
   craftingBottom: `${BASE_URL}textures/Crafting_table/Crafting_table_button_(texture).webp`,
+  furnaceTop: `${BASE_URL}textures/Furnace/Furnace_top_button(texture).jpg`,
+  furnaceSide: `${BASE_URL}textures/Furnace/Furnace_side(texture).jpg`,
+  furnaceFrontOff: `${BASE_URL}textures/Furnace/Furnace_front_off(texture).jpg`,
+  furnaceFrontOn: `${BASE_URL}textures/Furnace/Furnace_front_on(texture).png`,
+  furnaceFireGif: `${BASE_URL}textures/Furnace/Furnace_fire(texture).gif`,
   torch: `${BASE_URL}textures/Torch/Torch_(texture).webp`,
   coal: `${BASE_URL}textures/Coal/Coal_(texture).webp`,
   stick: `${BASE_URL}textures/Stick/Stick_(texture).webp`,
@@ -76,6 +103,26 @@ const TEXTURE_URLS = {
   stonePickaxe: `${BASE_URL}textures/Instruments/Stone/Stone_pickaxe(texture).webp`,
   stoneShovel: `${BASE_URL}textures/Instruments/Stone/Stone_shovel(texture).webp`,
   stoneSword: `${BASE_URL}textures/Instruments/Stone/Stone_sword(texture).webp`,
+  goldOre: `${BASE_URL}textures/Ores/Golden%20ore/Golden_Ore_(texture).webp`,
+  diamondOre: `${BASE_URL}textures/Ores/Diamond%20ore/Diamond_Ore_(texture).webp`,
+  ironIngot: `${BASE_URL}textures/Ores/Loot/Iron_ingot(texture).webp`,
+  goldIngot: `${BASE_URL}textures/Ores/Loot/Gold_ingot(texture).webp`,
+  diamond: `${BASE_URL}textures/Ores/Loot/Diamond(texture).webp`,
+  goldenAxe: `${BASE_URL}textures/Instruments/Golden/Golden_axe(texture).webp`,
+  goldenHoe: `${BASE_URL}textures/Instruments/Golden/Golden_hoe(texture).webp`,
+  goldenPickaxe: `${BASE_URL}textures/Instruments/Golden/Golden_pickaxe(texture).webp`,
+  goldenShovel: `${BASE_URL}textures/Instruments/Golden/Golden_shovel(texture).webp`,
+  goldenSword: `${BASE_URL}textures/Instruments/Golden/Golden_sword(texture).webp`,
+  diamondAxe: `${BASE_URL}textures/Instruments/Diamond/Diamond_axe(texture).webp`,
+  diamondHoe: `${BASE_URL}textures/Instruments/Diamond/Diamond_hoe(texture).webp`,
+  diamondPickaxe: `${BASE_URL}textures/Instruments/Diamond/Diamond_pickaxe(texture).webp`,
+  diamondShovel: `${BASE_URL}textures/Instruments/Diamond/Diamond_shovel(texture).webp`,
+  diamondSword: `${BASE_URL}textures/Instruments/Diamond/Diamond_sword(texture).webp`,
+  ironAxe: `${BASE_URL}textures/Instruments/Iron/Iron_axe(texture).webp`,
+  ironHoe: `${BASE_URL}textures/Instruments/Iron/Iron_hoe(texture).webp`,
+  ironPickaxe: `${BASE_URL}textures/Instruments/Iron/Iron_pickaxe(texture).webp`,
+  ironShovel: `${BASE_URL}textures/Instruments/Iron/Iron_shovel(texture).webp`,
+  ironSword: `${BASE_URL}textures/Instruments/Iron/Iron_sword(texture).webp`,
 } as const;
 
 // Слот 13: Пиксельное пламя факела
@@ -144,6 +191,37 @@ export const torchWoodSideTexture =
 export const torchWoodBottomTexture = makeNearestCanvasTexture(
   torchWoodBottomCanvas,
 );
+// Верхняя текстура травы (заполняется из слота 0 загруженного atlas.webp)
+const grassTopCanvas = document.createElement("canvas");
+grassTopCanvas.width = 16;
+grassTopCanvas.height = 16;
+export const grassTopTexture = makeNearestCanvasTexture(grassTopCanvas);
+
+// Боковая текстура факела с огнём для модели в руке
+const torchHeldSideCanvas = document.createElement("canvas");
+torchHeldSideCanvas.width = 16;
+torchHeldSideCanvas.height = 16;
+{
+  const ctx = torchHeldSideCanvas.getContext("2d")!;
+  ctx.fillStyle = "#6e5233";
+  ctx.fillRect(0, 5, 16, 11);
+  ctx.fillStyle = "#856440";
+  ctx.fillRect(4, 5, 4, 9);
+  ctx.fillStyle = "#573f25";
+  ctx.fillRect(0, 5, 4, 11);
+  ctx.fillRect(12, 6, 4, 10);
+  ctx.fillStyle = "#45311c";
+  ctx.fillRect(0, 13, 16, 3);
+  // Пламя наверху
+  ctx.fillStyle = "#ff8c00";
+  ctx.fillRect(0, 0, 16, 5);
+  ctx.fillStyle = "#ffd000";
+  ctx.fillRect(2, 0, 12, 4);
+  ctx.fillStyle = "#fff59e";
+  ctx.fillRect(4, 1, 8, 3);
+}
+export const torchHeldSideTexture =
+  makeNearestCanvasTexture(torchHeldSideCanvas);
 
 // ===============================================
 // 1.1 ПРОЦЕДУРНАЯ ТЕКСТУРА ВОДЫ (16x16, 16 КАДРОВ)
@@ -248,6 +326,12 @@ const ATLAS_IMAGE_SLOTS: readonly [slot: number, img: HTMLImageElement][] = [
   [16, loadImage(TEXTURE_URLS.craftingSide, rebuildAtlas)],
   [17, loadImage(TEXTURE_URLS.craftingSide1, rebuildAtlas)],
   [18, loadImage(TEXTURE_URLS.craftingBottom, rebuildAtlas)],
+  [19, loadImage(TEXTURE_URLS.furnaceTop, rebuildAtlas)],
+  [20, loadImage(TEXTURE_URLS.furnaceSide, rebuildAtlas)],
+  [21, loadImage(TEXTURE_URLS.furnaceFrontOff, rebuildAtlas)],
+  [22, loadImage(TEXTURE_URLS.furnaceFrontOn, rebuildAtlas)],
+  [23, loadImage(TEXTURE_URLS.goldOre, rebuildAtlas)],
+  [24, loadImage(TEXTURE_URLS.diamondOre, rebuildAtlas)],
 ];
 
 const ATLAS_CANVAS_SLOTS: readonly [slot: number, canvas: HTMLCanvasElement][] =
@@ -369,6 +453,22 @@ function rebuildAtlas() {
   ctx.fillRect(0, 0, atlasCanvas.width, atlasCanvas.height);
 
   if (isLoaded(atlasImg)) {
+    grassTopCanvas.width = tileSize;
+    grassTopCanvas.height = tileSize;
+    const gCtx = grassTopCanvas.getContext("2d")!;
+    gCtx.imageSmoothingEnabled = false;
+    gCtx.drawImage(
+      atlasImg,
+      0,
+      0,
+      tileSize,
+      tileSize,
+      0,
+      0,
+      tileSize,
+      tileSize,
+    );
+    grassTopTexture.needsUpdate = true;
     for (let i = 0; i < 7; i++) {
       if (i === 6) {
         const col = i % ATLAS_COLS;
@@ -544,6 +644,7 @@ function loadParticleTexture(path: string) {
 }
 
 export const dirtTexture = loadParticleTexture(TEXTURE_URLS.dirt);
+export const grassSideTexture = loadParticleTexture(TEXTURE_URLS.grassSide);
 export const stoneTexture = loadParticleTexture(TEXTURE_URLS.stone);
 export const oakLogSideTexture = loadParticleTexture(TEXTURE_URLS.oakLogSide);
 export const oakLeavesTexture = loadParticleTexture(TEXTURE_URLS.oakLeaves);
@@ -565,6 +666,12 @@ export const craftingTableSide1Texture = loadParticleTexture(
 export const craftingTableBottomTexture = loadParticleTexture(
   TEXTURE_URLS.craftingBottom,
 );
+export const furnaceTopTexture = loadParticleTexture(TEXTURE_URLS.furnaceTop);
+export const furnaceSideTexture = loadParticleTexture(TEXTURE_URLS.furnaceSide);
+export const furnaceFrontOffTexture = loadParticleTexture(
+  TEXTURE_URLS.furnaceFrontOff,
+);
+export const FURNACE_FIRE_GIF_URL = TEXTURE_URLS.furnaceFireGif;
 export const torchTexture = loadParticleTexture(TEXTURE_URLS.torch);
 export const coalTexture = loadParticleTexture(TEXTURE_URLS.coal);
 export const stickTexture = loadParticleTexture(TEXTURE_URLS.stick);
@@ -592,11 +699,32 @@ const BLOCK_AND_ITEM_TEXTURES: Record<number, THREE.Texture> = {
   [ITEM_STONE_SHOVEL]: loadParticleTexture(TEXTURE_URLS.stoneShovel),
   [ITEM_STONE_SWORD]: loadParticleTexture(TEXTURE_URLS.stoneSword),
   [ITEM_STONE_HOE]: loadParticleTexture(TEXTURE_URLS.stoneHoe),
+  [BLOCK_GOLD_ORE]: loadParticleTexture(TEXTURE_URLS.goldOre),
+  [BLOCK_DIAMOND_ORE]: loadParticleTexture(TEXTURE_URLS.diamondOre),
+  [ITEM_IRON_INGOT]: loadParticleTexture(TEXTURE_URLS.ironIngot),
+  [ITEM_GOLD_INGOT]: loadParticleTexture(TEXTURE_URLS.goldIngot),
+  [ITEM_DIAMOND]: loadParticleTexture(TEXTURE_URLS.diamond),
+  [ITEM_GOLDEN_PICKAXE]: loadParticleTexture(TEXTURE_URLS.goldenPickaxe),
+  [ITEM_GOLDEN_AXE]: loadParticleTexture(TEXTURE_URLS.goldenAxe),
+  [ITEM_GOLDEN_SHOVEL]: loadParticleTexture(TEXTURE_URLS.goldenShovel),
+  [ITEM_GOLDEN_SWORD]: loadParticleTexture(TEXTURE_URLS.goldenSword),
+  [ITEM_GOLDEN_HOE]: loadParticleTexture(TEXTURE_URLS.goldenHoe),
+  [ITEM_DIAMOND_PICKAXE]: loadParticleTexture(TEXTURE_URLS.diamondPickaxe),
+  [ITEM_DIAMOND_AXE]: loadParticleTexture(TEXTURE_URLS.diamondAxe),
+  [ITEM_DIAMOND_SHOVEL]: loadParticleTexture(TEXTURE_URLS.diamondShovel),
+  [ITEM_DIAMOND_SWORD]: loadParticleTexture(TEXTURE_URLS.diamondSword),
+  [ITEM_DIAMOND_HOE]: loadParticleTexture(TEXTURE_URLS.diamondHoe),
+  [ITEM_IRON_PICKAXE]: loadParticleTexture(TEXTURE_URLS.ironPickaxe),
+  [ITEM_IRON_AXE]: loadParticleTexture(TEXTURE_URLS.ironAxe),
+  [ITEM_IRON_SHOVEL]: loadParticleTexture(TEXTURE_URLS.ironShovel),
+  [ITEM_IRON_SWORD]: loadParticleTexture(TEXTURE_URLS.ironSword),
+  [ITEM_IRON_HOE]: loadParticleTexture(TEXTURE_URLS.ironHoe),
 };
 
 export function getBlockTexture(blockType: number): THREE.Texture {
   if (isTorchBlock(blockType)) return torchTexture;
   if (isWaterBlock(blockType)) return waterTexture;
+  if (isFurnaceBlock(blockType)) return furnaceSideTexture;
   return BLOCK_AND_ITEM_TEXTURES[blockType] ?? dirtTexture;
 }
 
@@ -613,6 +741,7 @@ const iconUrlCache: Record<number, string> = {
   [BLOCK_SAND]: TEXTURE_URLS.sand,
   [BLOCK_TORCH]: TEXTURE_URLS.torch,
   [BLOCK_CRAFTING_TABLE]: TEXTURE_URLS.craftingTop,
+  [BLOCK_FURNACE]: TEXTURE_URLS.furnaceFrontOff,
   [ITEM_COAL]: TEXTURE_URLS.coal,
   [ITEM_STICK]: TEXTURE_URLS.stick,
   [ITEM_WOODEN_PICKAXE]: TEXTURE_URLS.woodenPickaxe,
@@ -625,6 +754,26 @@ const iconUrlCache: Record<number, string> = {
   [ITEM_STONE_SHOVEL]: TEXTURE_URLS.stoneShovel,
   [ITEM_STONE_SWORD]: TEXTURE_URLS.stoneSword,
   [ITEM_STONE_HOE]: TEXTURE_URLS.stoneHoe,
+  [BLOCK_GOLD_ORE]: TEXTURE_URLS.goldOre,
+  [BLOCK_DIAMOND_ORE]: TEXTURE_URLS.diamondOre,
+  [ITEM_IRON_INGOT]: TEXTURE_URLS.ironIngot,
+  [ITEM_GOLD_INGOT]: TEXTURE_URLS.goldIngot,
+  [ITEM_DIAMOND]: TEXTURE_URLS.diamond,
+  [ITEM_GOLDEN_PICKAXE]: TEXTURE_URLS.goldenPickaxe,
+  [ITEM_GOLDEN_AXE]: TEXTURE_URLS.goldenAxe,
+  [ITEM_GOLDEN_SHOVEL]: TEXTURE_URLS.goldenShovel,
+  [ITEM_GOLDEN_SWORD]: TEXTURE_URLS.goldenSword,
+  [ITEM_GOLDEN_HOE]: TEXTURE_URLS.goldenHoe,
+  [ITEM_DIAMOND_PICKAXE]: TEXTURE_URLS.diamondPickaxe,
+  [ITEM_DIAMOND_AXE]: TEXTURE_URLS.diamondAxe,
+  [ITEM_DIAMOND_SHOVEL]: TEXTURE_URLS.diamondShovel,
+  [ITEM_DIAMOND_SWORD]: TEXTURE_URLS.diamondSword,
+  [ITEM_DIAMOND_HOE]: TEXTURE_URLS.diamondHoe,
+  [ITEM_IRON_PICKAXE]: TEXTURE_URLS.ironPickaxe,
+  [ITEM_IRON_AXE]: TEXTURE_URLS.ironAxe,
+  [ITEM_IRON_SHOVEL]: TEXTURE_URLS.ironShovel,
+  [ITEM_IRON_SWORD]: TEXTURE_URLS.ironSword,
+  [ITEM_IRON_HOE]: TEXTURE_URLS.ironHoe,
   [BLOCK_WATER]: waterCanvas.toDataURL(),
 };
 
@@ -685,6 +834,7 @@ torchIconImg.src = TEXTURE_URLS.torch;
 
 export function getBlockIconUrl(blockType: number): string {
   if (isTorchBlock(blockType)) return iconUrlCache[BLOCK_TORCH];
+  if (isFurnaceBlock(blockType)) return iconUrlCache[BLOCK_FURNACE];
   return iconUrlCache[blockType] ?? "";
 }
 
@@ -707,6 +857,14 @@ const TORCH_DROP_TEXTURES: FaceTextures6 = [
 ];
 
 const MULTI_FACE_DROP_TEXTURES: Record<number, FaceTextures6> = {
+  [BLOCK_GRASS]: [
+    grassSideTexture,
+    grassSideTexture,
+    grassTopTexture,
+    dirtTexture,
+    grassSideTexture,
+    grassSideTexture,
+  ],
   [BLOCK_CRAFTING_TABLE]: [
     craftingTableSideTexture,
     craftingTableSideTexture,
@@ -714,6 +872,14 @@ const MULTI_FACE_DROP_TEXTURES: Record<number, FaceTextures6> = {
     craftingTableBottomTexture,
     craftingTableSide1Texture,
     craftingTableSide1Texture,
+  ],
+  [BLOCK_FURNACE]: [
+    furnaceSideTexture,
+    furnaceSideTexture,
+    furnaceTopTexture,
+    furnaceTopTexture,
+    furnaceFrontOffTexture,
+    furnaceSideTexture,
   ],
   [BLOCK_OAK_LOG]: [
     oakLogSideTexture,
@@ -737,9 +903,10 @@ export function getDroppedItemMaterials(
     return droppedItemMaterialsCache[blockType];
   }
 
+  const lookupType = isFurnaceBlock(blockType) ? BLOCK_FURNACE : blockType;
   const faceTextures = isTorchBlock(blockType)
     ? TORCH_DROP_TEXTURES
-    : MULTI_FACE_DROP_TEXTURES[blockType];
+    : MULTI_FACE_DROP_TEXTURES[lookupType];
 
   if (faceTextures) {
     droppedItemMaterialsCache[blockType] = faceTextures.map(
@@ -757,7 +924,56 @@ export function getDroppedItemMaterials(
 
   return droppedItemMaterialsCache[blockType];
 }
+const TORCH_HELD_TEXTURES: FaceTextures6 = [
+  torchHeldSideTexture,
+  torchHeldSideTexture,
+  torchFlameTexture,
+  torchWoodBottomTexture,
+  torchHeldSideTexture,
+  torchHeldSideTexture,
+];
 
+const heldItemMaterialsCache: Record<
+  number,
+  THREE.Material | THREE.Material[]
+> = {};
+
+export function getHeldItemMaterials(
+  blockType: number,
+): THREE.Material | THREE.Material[] {
+  if (heldItemMaterialsCache[blockType]) {
+    return heldItemMaterialsCache[blockType];
+  }
+
+  const lookupType = isFurnaceBlock(blockType) ? BLOCK_FURNACE : blockType;
+
+  if (isTorchBlock(blockType)) {
+    heldItemMaterialsCache[blockType] = TORCH_HELD_TEXTURES.map(
+      (map, idx) =>
+        new THREE.MeshLambertMaterial({
+          map,
+          emissive: idx === 2 ? new THREE.Color(0x553300) : new THREE.Color(0),
+        }),
+    );
+  } else if (MULTI_FACE_DROP_TEXTURES[lookupType]) {
+    heldItemMaterialsCache[blockType] = MULTI_FACE_DROP_TEXTURES[
+      lookupType
+    ].map((map) => new THREE.MeshLambertMaterial({ map }));
+  } else {
+    const tex = getBlockTexture(blockType);
+    const isFlatItem = !isPlaceableItem(blockType);
+    const isLeaves = blockType === BLOCK_OAK_LEAVES;
+
+    heldItemMaterialsCache[blockType] = new THREE.MeshLambertMaterial({
+      map: tex,
+      alphaTest: isFlatItem ? 0.5 : 0,
+      vertexColors: isFlatItem,
+      color: isLeaves ? new THREE.Color(0.45, 0.65, 0.45) : undefined,
+    });
+  }
+
+  return heldItemMaterialsCache[blockType];
+}
 // ===============================================
 // 4. ОБЪЁМНАЯ 3D-ГЕОМЕТРИЯ ДЛЯ ВЫБРОШЕННЫХ ПРЕДМЕТОВ
 // ===============================================
@@ -1008,7 +1224,15 @@ export function getDroppedItemGeometry(
 
   return fallbackItemGeo;
 }
+const torchHeldGeo = new THREE.BoxGeometry(0.14, 0.62, 0.14);
 
+export function getHeldItemGeometry(
+  blockType: number,
+  onReady?: () => void,
+): THREE.BufferGeometry {
+  if (isTorchBlock(blockType)) return torchHeldGeo;
+  return getDroppedItemGeometry(blockType, onReady);
+}
 export const crackMaterials = Array.from({ length: 10 }).map((_, stage) => {
   const texture = textureLoader.load(
     `${BASE_URL}textures/destroy/destroy_stage_${stage}.png`,

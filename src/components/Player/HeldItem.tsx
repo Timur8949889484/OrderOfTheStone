@@ -1,0 +1,350 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { MutableRefObject } from "react";
+import { createPortal, useFrame } from "@react-three/fiber";
+import * as THREE from "three";
+import { inventoryStore } from "../../store/inventoryStore";
+import {
+  customFogUniforms,
+  getHeldItemGeometry,
+  getHeldItemMaterials,
+} from "../../utils/materials";
+import {
+  IS_MOBILE,
+  isPlaceableItem,
+  isTorchBlock,
+} from "../../utils/constants";
+import { mobileControls } from "../../utils/mobileControls";
+
+interface HeldItemProps {
+  visible?: boolean;
+  isPaused?: boolean;
+  playerPosRef: MutableRefObject<{ x: number; y: number; z: number }>;
+  swingSignalRef?: MutableRefObject<number>;
+}
+
+const SWING_SPEED = 4.6;
+const TORCH_DAY_COLOR = new THREE.Color("#ffffff");
+
+export function HeldItem({
+  visible = true,
+  isPaused = false,
+  playerPosRef,
+  swingSignalRef,
+}: HeldItemProps) {
+  const [blockType, setBlockType] = useState<number>(
+    () => inventoryStore.getActiveItem()?.blockType ?? 0,
+  );
+  const [geoVersion, setGeoVersion] = useState(0);
+
+  const hudScene = useMemo(() => new THREE.Scene(), []);
+  const hudCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const posGroupRef = useRef<THREE.Group>(null);
+  const swingGroupRef = useRef<THREE.Group>(null);
+  const ambientLightRef = useRef<THREE.AmbientLight>(null);
+  const dirLightRef = useRef<THREE.DirectionalLight>(null);
+
+  // Состояния анимаций (в рефах, чтобы не вызывать лишних ререндеров)
+  const prevSlotRef = useRef(inventoryStore.activeSlotIndex);
+  const prevBlockRef = useRef(blockType);
+  const equipOffsetRef = useRef(0);
+
+  const swingProgressRef = useRef(0);
+  const isSwingingRef = useRef(false);
+  const isLmbHeldRef = useRef(false);
+  const lastSwingSignalRef = useRef(0);
+  const lastPlayerPosRef = useRef<{ x: number; y: number; z: number } | null>(
+    null,
+  );
+  const bobPhaseRef = useRef(0);
+  const bobStrengthRef = useRef(0);
+
+  useEffect(() => {
+    hudCameraRef.current = new THREE.PerspectiveCamera(55, 1, 0.05, 10);
+    lastSwingSignalRef.current = swingSignalRef?.current ?? 0;
+    lastPlayerPosRef.current = { ...playerPosRef.current };
+  }, [playerPosRef, swingSignalRef]);
+
+  useEffect(() => {
+    const syncActiveItem = () => {
+      const nextBlock = inventoryStore.getActiveItem()?.blockType ?? 0;
+      const nextSlot = inventoryStore.activeSlotIndex;
+
+      if (
+        nextBlock !== 0 &&
+        (nextSlot !== prevSlotRef.current || nextBlock !== prevBlockRef.current)
+      ) {
+        equipOffsetRef.current = -0.36;
+      }
+
+      prevSlotRef.current = nextSlot;
+      prevBlockRef.current = nextBlock;
+      setBlockType(nextBlock);
+    };
+
+    syncActiveItem();
+    const unsubscribe = inventoryStore.subscribe(syncActiveItem);
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  // Отслеживание ЛКМ/ПКМ на ПК для взмаха рукой
+  useEffect(() => {
+    if (IS_MOBILE) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (isPaused || !document.pointerLockElement) return;
+      if (e.button === 0) {
+        isLmbHeldRef.current = true;
+        if (!isSwingingRef.current) {
+          isSwingingRef.current = true;
+          swingProgressRef.current = 0;
+        }
+      } else if (e.button === 2) {
+        isSwingingRef.current = true;
+        swingProgressRef.current = 0;
+      }
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) {
+        isLmbHeldRef.current = false;
+      }
+    };
+
+    const handleBlur = () => {
+      isLmbHeldRef.current = false;
+    };
+
+    window.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("mouseup", handleMouseUp);
+    window.addEventListener("blur", handleBlur);
+    return () => {
+      window.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("blur", handleBlur);
+    };
+  }, [isPaused]);
+
+  const geometry = useMemo(() => {
+    void geoVersion;
+    if (!blockType) return null;
+    return getHeldItemGeometry(blockType, () => setGeoVersion((v) => v + 1));
+  }, [blockType, geoVersion]);
+
+  const materials = useMemo(() => {
+    if (!blockType) return null;
+    return getHeldItemMaterials(blockType);
+  }, [blockType]);
+
+  // Базовая поза в зависимости от типа предмета (+ отступ от кнопок на телефоне)
+  const pose = useMemo(() => {
+    const shiftX = IS_MOBILE ? -0.05 : 0;
+    const shiftY = IS_MOBILE ? 0.05 : 0;
+    const sizeMult = IS_MOBILE ? 0.86 : 1;
+
+    if (isTorchBlock(blockType)) {
+      return {
+        position: [0.46 + shiftX, -0.32 + shiftY, -0.82] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0.14, -0.35, 0.16] as [number, number, number],
+        scale: 0.85 * sizeMult,
+      };
+    }
+
+    if (isPlaceableItem(blockType)) {
+      return {
+        position: [0.48 + shiftX, -0.35 + shiftY, -0.85] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0.22, -0.68, 0.08] as [number, number, number],
+        scale: 1.05 * sizeMult,
+      };
+    }
+
+    // Инструменты, палка, уголь (3D-экструзия)
+    return {
+      position: [0.46 + shiftX, -0.26 + shiftY, -0.78] as [
+        number,
+        number,
+        number,
+      ],
+      rotation: [-0.15, -1.15, 1.15] as [number, number, number],
+      scale: 0.95 * sizeMult,
+    };
+  }, [blockType]);
+
+  useFrame(({ gl, scene, camera, size }, delta) => {
+    const dt = Math.min(delta, 0.05);
+
+    // 1. Внешний триггер взмаха (например, при установке/разрушении на мобилке)
+    if (
+      swingSignalRef &&
+      swingSignalRef.current !== lastSwingSignalRef.current
+    ) {
+      lastSwingSignalRef.current = swingSignalRef.current;
+      isSwingingRef.current = true;
+      swingProgressRef.current = 0;
+    }
+
+    // 2. Анимации обновляем только когда игра активна
+    if (!isPaused && visible && blockType !== 0) {
+      // Анимация смены слота (выезд снизу)
+      if (Math.abs(equipOffsetRef.current) > 0.001) {
+        equipOffsetRef.current = THREE.MathUtils.lerp(
+          equipOffsetRef.current,
+          0,
+          Math.min(1, dt * 15),
+        );
+      } else {
+        equipOffsetRef.current = 0;
+      }
+
+      // Покачивание при ходьбе
+      // Покачивание при ходьбе
+      const currPos = playerPosRef.current;
+      const lastPos = lastPlayerPosRef.current;
+      let dx = 0;
+      let dy = 0;
+      let dz = 0;
+
+      if (lastPos) {
+        dx = currPos.x - lastPos.x;
+        dy = currPos.y - lastPos.y;
+        dz = currPos.z - lastPos.z;
+        lastPos.x = currPos.x;
+        lastPos.y = currPos.y;
+        lastPos.z = currPos.z;
+      } else {
+        lastPlayerPosRef.current = {
+          x: currPos.x,
+          y: currPos.y,
+          z: currPos.z,
+        };
+      }
+
+      const horizSpeed = dt > 0 ? Math.hypot(dx, dz) / dt : 0;
+      const isWalking = horizSpeed > 0.6 && Math.abs(dy) < 0.15;
+
+      bobStrengthRef.current = THREE.MathUtils.lerp(
+        bobStrengthRef.current,
+        isWalking ? 1 : 0,
+        Math.min(1, dt * 10),
+      );
+
+      if (bobStrengthRef.current > 0.01) {
+        bobPhaseRef.current += dt * 11;
+      }
+
+      // Взмах при копании/клике
+      const wantsContinuousSwing = IS_MOBILE
+        ? mobileControls.isMining
+        : isLmbHeldRef.current && Boolean(document.pointerLockElement);
+
+      if (wantsContinuousSwing && !isSwingingRef.current) {
+        isSwingingRef.current = true;
+        swingProgressRef.current = 0;
+      }
+
+      if (isSwingingRef.current) {
+        swingProgressRef.current += dt * SWING_SPEED;
+        if (swingProgressRef.current >= 1) {
+          if (wantsContinuousSwing) {
+            swingProgressRef.current %= 1;
+          } else {
+            swingProgressRef.current = 0;
+            isSwingingRef.current = false;
+          }
+        }
+      }
+
+      // Применяем трансформации к группам
+      const bobX =
+        Math.cos(bobPhaseRef.current * 0.5) * 0.024 * bobStrengthRef.current;
+      const bobY =
+        -Math.abs(Math.sin(bobPhaseRef.current * 0.5)) *
+        0.022 *
+        bobStrengthRef.current;
+
+      const s = isSwingingRef.current
+        ? Math.sin(swingProgressRef.current * Math.PI)
+        : 0;
+
+      if (posGroupRef.current) {
+        posGroupRef.current.position.set(
+          pose.position[0] + bobX - 0.18 * s,
+          pose.position[1] + bobY - 0.12 * s + equipOffsetRef.current,
+          pose.position[2] - 0.15 * s,
+        );
+      }
+
+      if (swingGroupRef.current) {
+        swingGroupRef.current.rotation.set(-0.65 * s, 0.45 * s, 0.35 * s);
+      }
+
+      // Синхронизация яркости руки со временем суток
+      const skyColor = customFogUniforms.skyLightColor.value;
+      const isTorch = isTorchBlock(blockType);
+      if (ambientLightRef.current) {
+        ambientLightRef.current.color.copy(skyColor);
+        if (isTorch) {
+          ambientLightRef.current.color.lerp(TORCH_DAY_COLOR, 0.55);
+        }
+      }
+      if (dirLightRef.current) {
+        dirLightRef.current.color.copy(skyColor);
+        if (isTorch) {
+          dirLightRef.current.color.lerp(TORCH_DAY_COLOR, 0.55);
+        }
+      }
+    }
+
+    // 3. Основной проход + HUD-проход поверх мира
+    gl.autoClear = true;
+    gl.render(scene, camera);
+
+    const hudCam = hudCameraRef.current;
+    if (hudCam && visible && blockType !== 0 && geometry && materials) {
+      const aspect = size.width / Math.max(1, size.height);
+      if (Math.abs(hudCam.aspect - aspect) > 0.001) {
+        hudCam.aspect = aspect;
+        hudCam.updateProjectionMatrix();
+      }
+      gl.autoClear = false;
+      gl.clearDepth();
+      gl.render(hudScene, hudCam);
+      gl.autoClear = true;
+    }
+  }, 1);
+
+  return createPortal(
+    <>
+      <ambientLight ref={ambientLightRef} intensity={1.35} />
+      <directionalLight
+        ref={dirLightRef}
+        position={[1.5, 2.5, 2]}
+        intensity={1.1}
+      />
+
+      {visible && blockType !== 0 && geometry && materials && (
+        <group ref={posGroupRef} position={pose.position}>
+          <group ref={swingGroupRef} rotation-order="YXZ">
+            <group
+              rotation={pose.rotation}
+              rotation-order="YXZ"
+              scale={pose.scale}
+            >
+              <mesh geometry={geometry} material={materials} />
+            </group>
+          </group>
+        </group>
+      )}
+    </>,
+    hudScene,
+  );
+}

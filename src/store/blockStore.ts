@@ -1,5 +1,4 @@
-import { CHUNK_SIZE, isTorchBlock } from "../utils/constants";
-
+import { CHUNK_SIZE, getBlockLightLevel } from "../utils/constants";
 type Listener = (
   x: number,
   y: number,
@@ -44,7 +43,7 @@ class BlockStore {
       this.blocks.set(key, 0);
       this.cachedBuffer = null;
       this.version++;
-      this.notify(gx, gy, gz, isTorchBlock(prevType ?? 0));
+      this.notify(gx, gy, gz, getBlockLightLevel(prevType ?? 0) > 0);
     }
   }
 
@@ -53,12 +52,14 @@ class BlockStore {
     const gy = Math.round(y);
     const gz = Math.round(z);
     const key = `${gx},${gy},${gz}`;
-
+    const prevType = this.blocks.get(key) ?? 0;
     if (this.blocks.get(key) !== blockType) {
       this.blocks.set(key, blockType);
       this.cachedBuffer = null;
       this.version++;
-      this.notify(gx, gy, gz, isTorchBlock(blockType));
+      const lightChanged =
+        getBlockLightLevel(prevType) !== getBlockLightLevel(blockType);
+      this.notify(gx, gy, gz, lightChanged);
     }
   }
 

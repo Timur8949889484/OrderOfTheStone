@@ -61,9 +61,7 @@ function pickFreeWorker(chunkKey: string): number {
 }
 
 function dispatchNext() {
-  if (pendingQueue.length === 0) return;
-
-  for (let pass = 0; pass < pendingQueue.length; pass++) {
+  while (pendingQueue.length > 0) {
     const nextTask = pendingQueue[0];
     const workerIdx = pickFreeWorker(nextTask.key);
     if (workerIdx === -1) break;

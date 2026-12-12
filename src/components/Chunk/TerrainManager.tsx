@@ -197,7 +197,7 @@ export const TerrainManager = React.memo(
       const interval = setInterval(() => {
         if (queuedChunks.current.size === 0) return;
 
-        const batchSize = queuedChunks.current.size > 40 ? 35 : 15;
+        const batchSize = queuedChunks.current.size > 40 ? 180 : 25;
         const batch = Array.from(queuedChunks.current).slice(0, batchSize);
         batch.forEach((key) => {
           queuedChunks.current.delete(key);
@@ -212,7 +212,7 @@ export const TerrainManager = React.memo(
             "normal",
           );
         });
-      }, 50);
+      }, 20);
 
       return () => clearInterval(interval);
     }, [isGenerating, seed]);

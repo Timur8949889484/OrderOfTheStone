@@ -1,5 +1,10 @@
 import { getBlockDropId, getMaxStackSize } from "../registry/gameRegistry";
-import { findCraftingRecipe } from "../utils/craftingRecipes";
+import {
+  findCraftingRecipe,
+  getRecipeGridPattern,
+  getRecipeRequirements,
+  type CraftingRecipe,
+} from "../utils/craftingRecipes";
 export const MAX_STACK = 64;
 export const HOTBAR_SIZE = 9;
 export const BACKPACK_SIZE = 27;
@@ -11,6 +16,11 @@ export interface InventorySlot {
   count: number;
 }
 
+export interface GhostCraftCell {
+  blockType: number;
+  missing: boolean;
+}
+
 type InventoryListener = () => void;
 
 class InventoryStore {
@@ -18,6 +28,7 @@ class InventoryStore {
     Array(TOTAL_INVENTORY_SIZE).fill(null);
   public craftSize: 2 | 3 = 2;
   public craftSlots: (InventorySlot | null)[] = Array(4).fill(null);
+  public ghostCraftSlots: (GhostCraftCell | null)[] = Array(4).fill(null);
   public cursorItem: InventorySlot | null = null;
   public activeSlotIndex: number = 0;
   public torchCooldownEnd: number = 0;
@@ -26,6 +37,7 @@ class InventoryStore {
 
   init(savedSlots?: (InventorySlot | null)[]) {
     this.slots = Array(TOTAL_INVENTORY_SIZE).fill(null);
+    this.ghostCraftSlots = Array(4).fill(null);
 
     if (savedSlots && Array.isArray(savedSlots)) {
       const limit = Math.min(savedSlots.length, TOTAL_INVENTORY_SIZE);
@@ -47,6 +59,7 @@ class InventoryStore {
     this.returnCraftingItems();
     this.craftSize = size;
     this.craftSlots = Array(size * size).fill(null);
+    this.ghostCraftSlots = Array(size * size).fill(null);
     this.notify();
   }
 
@@ -118,7 +131,112 @@ class InventoryStore {
       this.notify();
     }
   }
+  private getSlotCounts(includeCraftSlots = true): Map<number, number> {
+    const counts = new Map<number, number>();
+    for (const s of this.slots) {
+      if (s && s.count > 0) {
+        counts.set(s.blockType, (counts.get(s.blockType) ?? 0) + s.count);
+      }
+    }
+    if (includeCraftSlots) {
+      for (const s of this.craftSlots) {
+        if (s && s.count > 0) {
+          counts.set(s.blockType, (counts.get(s.blockType) ?? 0) + s.count);
+        }
+      }
+    }
+    return counts;
+  }
 
+  private takeItemFromSlots(itemId: number, amount: number): boolean {
+    let remaining = amount;
+    for (let i = 0; i < TOTAL_INVENTORY_SIZE; i++) {
+      const slot = this.slots[i];
+      if (!slot || slot.blockType !== itemId) continue;
+
+      if (slot.count <= remaining) {
+        remaining -= slot.count;
+        this.slots[i] = null;
+      } else {
+        slot.count -= remaining;
+        remaining = 0;
+      }
+      if (remaining === 0) break;
+    }
+    return remaining === 0;
+  }
+
+  canCraftRecipe(recipe: CraftingRecipe): boolean {
+    if (!getRecipeGridPattern(recipe, this.craftSize)) return false;
+    const available = this.getSlotCounts(true);
+    const reqs = getRecipeRequirements(recipe);
+
+    for (const [itemId, needed] of reqs.entries()) {
+      if ((available.get(itemId) ?? 0) < needed) return false;
+    }
+    return true;
+  }
+
+  applyRecipe(recipe: CraftingRecipe, craftAll = false) {
+    const pattern = getRecipeGridPattern(recipe, this.craftSize);
+    if (!pattern) return;
+
+    this.returnCraftingItems();
+    this.ghostCraftSlots = Array(this.craftSize * this.craftSize).fill(null);
+
+    const available = this.getSlotCounts(false);
+    const reqs = getRecipeRequirements(recipe);
+    const gridFree = !this.craftSlots.some(Boolean);
+
+    let canCraft = gridFree;
+    let maxSets = craftAll ? 64 : 1;
+
+    if (canCraft) {
+      for (const [itemId, needed] of reqs.entries()) {
+        const have = available.get(itemId) ?? 0;
+        if (have < needed) {
+          canCraft = false;
+          break;
+        }
+        const maxForItem = Math.min(
+          getMaxStackSize(itemId),
+          Math.floor(have / needed),
+        );
+        maxSets = Math.min(maxSets, maxForItem);
+      }
+    }
+
+    if (canCraft && maxSets >= 1) {
+      for (let i = 0; i < pattern.length; i++) {
+        const itemId = pattern[i];
+        if (!itemId) continue;
+        if (this.takeItemFromSlots(itemId, maxSets)) {
+          this.craftSlots[i] = { blockType: itemId, count: maxSets };
+        }
+      }
+      this.version++;
+      this.notify();
+      return;
+    }
+
+    // Если ресурсов не хватает — заполняем сетку красным предпросмотром
+    const totalAvailable = this.getSlotCounts(true);
+    for (let i = 0; i < pattern.length; i++) {
+      const itemId = pattern[i];
+      if (!itemId) {
+        this.ghostCraftSlots[i] = null;
+        continue;
+      }
+      const have = totalAvailable.get(itemId) ?? 0;
+      if (have > 0) {
+        totalAvailable.set(itemId, have - 1);
+        this.ghostCraftSlots[i] = { blockType: itemId, missing: false };
+      } else {
+        this.ghostCraftSlots[i] = { blockType: itemId, missing: true };
+      }
+    }
+    this.notify();
+  }
   addItem(blockType: number, count: number = 1): number {
     if (blockType === 0) return count;
     const maxStack = getMaxStackSize(blockType);
@@ -220,6 +338,7 @@ class InventoryStore {
   }
 
   clickCraftSlot(index: number, isRightClick = false) {
+    this.ghostCraftSlots = Array(this.craftSize * this.craftSize).fill(null);
     this.interactWithSlotArray(this.craftSlots, index, isRightClick);
   }
 
@@ -252,6 +371,7 @@ class InventoryStore {
   }
 
   returnAllTempItems() {
+    this.ghostCraftSlots = Array(this.craftSize * this.craftSize).fill(null);
     this.returnCursorItem();
     this.returnCraftingItems();
   }
@@ -296,7 +416,10 @@ class InventoryStore {
     this.notify();
     return item;
   }
-
+  setCursorItem(item: InventorySlot | null) {
+    this.cursorItem = item ? { ...item } : null;
+    this.notify();
+  }
   canPlaceTorch(): boolean {
     return performance.now() >= this.torchCooldownEnd;
   }
