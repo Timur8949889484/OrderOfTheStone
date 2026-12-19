@@ -103,6 +103,8 @@ export function FurnaceModal({ furnaceKey, onClose }: FurnaceModalProps) {
     burnTimeTotal > 0
       ? Math.min(1, Math.max(0, burnTimeRemaining / burnTimeTotal))
       : 0;
+  const visualBurnScale =
+    burnRatio > 0 ? 0.24 + Math.pow(burnRatio, 0.72) * 0.76 : 0;
   const smeltRatio = Math.min(
     1,
     Math.max(0, smeltProgress / SMELT_TIME_SECONDS),
@@ -264,37 +266,140 @@ export function FurnaceModal({ furnaceKey, onClose }: FurnaceModalProps) {
               {/* Индикатор пламени */}
               <div className="furnace-fire-box">
                 <svg
-                  viewBox="0 0 16 16"
+                  viewBox="0 0 20 24"
                   className="furnace-fire-empty"
                   shapeRendering="crispEdges"
                 >
-                  <rect x="2" y="4" width="2" height="9" fill="#8b8b8b" />
-                  <rect x="7" y="2" width="2" height="11" fill="#8b8b8b" />
-                  <rect x="12" y="4" width="2" height="9" fill="#8b8b8b" />
+                  <rect x="1" y="10" width="2" height="12" fill="#8b8b8b" />
+                  <rect x="5" y="6" width="2" height="16" fill="#8b8b8b" />
+                  <rect x="9" y="2" width="2" height="20" fill="#8b8b8b" />
+                  <rect x="13" y="6" width="2" height="16" fill="#8b8b8b" />
+                  <rect x="17" y="10" width="2" height="12" fill="#8b8b8b" />
                 </svg>
                 {burnRatio > 0 && (
                   <svg
-                    viewBox="0 0 16 16"
+                    viewBox="0 0 20 24"
                     className="furnace-fire-lit"
                     shapeRendering="crispEdges"
-                    style={{
-                      clipPath: `inset(${(1 - burnRatio) * 100}% 0 0 0)`,
-                    }}
                   >
-                    <g className="fire-bar fire-bar-1">
-                      <rect x="2" y="4" width="2" height="9" fill="#ff5500" />
-                      <rect x="2" y="6" width="2" height="7" fill="#ffaa00" />
-                      <rect x="2" y="9" width="2" height="4" fill="#fff275" />
-                    </g>
-                    <g className="fire-bar fire-bar-2">
-                      <rect x="7" y="2" width="2" height="11" fill="#ff5500" />
-                      <rect x="7" y="4" width="2" height="9" fill="#ffaa00" />
-                      <rect x="7" y="8" width="2" height="5" fill="#fff275" />
-                    </g>
-                    <g className="fire-bar fire-bar-3">
-                      <rect x="12" y="4" width="2" height="9" fill="#ff5500" />
-                      <rect x="12" y="6" width="2" height="7" fill="#ffaa00" />
-                      <rect x="12" y="9" width="2" height="4" fill="#fff275" />
+                    <g
+                      transform={`translate(0, 22) scale(1, ${visualBurnScale}) translate(0, -22)`}
+                    >
+                      <g className="fire-bar fire-bar-1">
+                        <rect
+                          x="1"
+                          y="10"
+                          width="2"
+                          height="12"
+                          fill="#ff5500"
+                        />
+                        <rect
+                          x="1"
+                          y="13"
+                          width="2"
+                          height="9"
+                          fill="#ffaa00"
+                        />
+                        <rect
+                          x="1"
+                          y="17"
+                          width="2"
+                          height="5"
+                          fill="#fff275"
+                        />
+                      </g>
+                      <g className="fire-bar fire-bar-2">
+                        <rect
+                          x="5"
+                          y="6"
+                          width="2"
+                          height="16"
+                          fill="#ff5500"
+                        />
+                        <rect
+                          x="5"
+                          y="9"
+                          width="2"
+                          height="13"
+                          fill="#ffaa00"
+                        />
+                        <rect
+                          x="5"
+                          y="15"
+                          width="2"
+                          height="7"
+                          fill="#fff275"
+                        />
+                      </g>
+                      <g className="fire-bar fire-bar-3">
+                        <rect
+                          x="9"
+                          y="2"
+                          width="2"
+                          height="20"
+                          fill="#ff5500"
+                        />
+                        <rect
+                          x="9"
+                          y="6"
+                          width="2"
+                          height="16"
+                          fill="#ffaa00"
+                        />
+                        <rect
+                          x="9"
+                          y="13"
+                          width="2"
+                          height="9"
+                          fill="#fff275"
+                        />
+                      </g>
+                      <g className="fire-bar fire-bar-4">
+                        <rect
+                          x="13"
+                          y="6"
+                          width="2"
+                          height="16"
+                          fill="#ff5500"
+                        />
+                        <rect
+                          x="13"
+                          y="9"
+                          width="2"
+                          height="13"
+                          fill="#ffaa00"
+                        />
+                        <rect
+                          x="13"
+                          y="15"
+                          width="2"
+                          height="7"
+                          fill="#fff275"
+                        />
+                      </g>
+                      <g className="fire-bar fire-bar-5">
+                        <rect
+                          x="17"
+                          y="10"
+                          width="2"
+                          height="12"
+                          fill="#ff5500"
+                        />
+                        <rect
+                          x="17"
+                          y="13"
+                          width="2"
+                          height="9"
+                          fill="#ffaa00"
+                        />
+                        <rect
+                          x="17"
+                          y="17"
+                          width="2"
+                          height="5"
+                          fill="#fff275"
+                        />
+                      </g>
                     </g>
                   </svg>
                 )}

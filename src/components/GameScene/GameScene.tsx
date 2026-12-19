@@ -19,8 +19,16 @@ import {
   MAP_SIZE,
   CHUNK_SIZE,
   IS_MOBILE,
+  BLOCK_TORCH,
+  BLOCK_TORCH_EAST,
+  BLOCK_TORCH_WEST,
+  BLOCK_TORCH_SOUTH,
+  BLOCK_TORCH_NORTH,
   isFurnaceBlock,
+  isTorchBlock,
+  canHarvestBlock,
 } from "../../utils/constants";
+import { getGlobalBlock } from "../../store/chunkStore";
 import { furnaceStore } from "../../store/furnaceStore";
 import { ItemDropManager } from "../Items/ItemDropManager";
 import { soundManager } from "../../utils/soundManager";
@@ -28,6 +36,8 @@ import { updateWaterAnimation } from "../../utils/materials";
 import { waterFlow } from "../../utils/waterFlow";
 import { gameEvents } from "../../utils/gameEvents";
 import { HeldItem } from "../Player/HeldItem";
+
+import { inventoryStore } from "../../store/inventoryStore";
 
 export function GpuCompiler() {
   const { gl, scene, camera } = useThree();
@@ -114,7 +124,18 @@ function WaterAnimator({
 
   return null;
 }
-
+const ATTACHED_TORCH_OFFSETS: readonly [
+  dx: number,
+  dy: number,
+  dz: number,
+  torchType: number,
+][] = [
+  [0, 1, 0, BLOCK_TORCH],
+  [1, 0, 0, BLOCK_TORCH_EAST],
+  [-1, 0, 0, BLOCK_TORCH_WEST],
+  [0, 0, 1, BLOCK_TORCH_SOUTH],
+  [0, 0, -1, BLOCK_TORCH_NORTH],
+];
 export const GameScene = ({
   isPaused,
   isInventoryOpen = false,
@@ -139,9 +160,27 @@ export const GameScene = ({
   setIsPointerLocked,
 }: GameSceneProps) => {
   const handleMiningHit = useCallback(
-    (x: number, y: number, z: number, blockType: number = 2) => {
+    (
+      x: number,
+      y: number,
+      z: number,
+      blockType: number = 2,
+      nx?: number,
+      ny?: number,
+      nz?: number,
+    ) => {
       soundManager.playHit(blockType);
-      gameEvents.emit("spawn-mining-particles", { x, y, z, blockType });
+      if (!isTorchBlock(blockType)) {
+        gameEvents.emit("spawn-mining-particles", {
+          x,
+          y,
+          z,
+          blockType,
+          nx,
+          ny,
+          nz,
+        });
+      }
     },
     [],
   );
@@ -159,8 +198,30 @@ export const GameScene = ({
   const handleBlockBreakWithParticles = useCallback(
     (x: number, y: number, z: number, blockType: number = 2) => {
       soundManager.playBreak(blockType);
+      if (!isTorchBlock(blockType)) {
+        gameEvents.emit("spawn-break-particles", { x, y, z, blockType });
+      }
       gameEvents.emit("spawn-break-particles", { x, y, z, blockType });
       onBlockBreak(x, y, z);
+      const bx = Math.round(x);
+      const by = Math.round(y);
+      const bz = Math.round(z);
+
+      for (const [dx, dy, dz, expectedTorch] of ATTACHED_TORCH_OFFSETS) {
+        const tx = bx + dx;
+        const ty = by + dy;
+        const tz = bz + dz;
+        if (getGlobalBlock(tx, ty, tz) === expectedTorch) {
+          onBlockBreak(tx, ty, tz);
+          soundManager.playBreak(expectedTorch);
+          gameEvents.emit("block-broken", {
+            x: tx,
+            y: ty,
+            z: tz,
+            blockType: BLOCK_TORCH,
+          });
+        }
+      }
       if (isFurnaceBlock(blockType)) {
         const contents = furnaceStore.removeFurnace(x, y, z);
         for (const item of contents) {
@@ -177,12 +238,16 @@ export const GameScene = ({
           });
         }
       }
-      gameEvents.emit("block-broken", {
-        x: Math.round(x),
-        y: Math.round(y),
-        z: Math.round(z),
-        blockType,
-      });
+      if (
+        canHarvestBlock(inventoryStore.getActiveItem()?.blockType, blockType)
+      ) {
+        gameEvents.emit("block-broken", {
+          x: Math.round(x),
+          y: Math.round(y),
+          z: Math.round(z),
+          blockType,
+        });
+      }
     },
     [onBlockBreak],
   );

@@ -15,8 +15,8 @@
 
 .furnace-fire-box {
   position: relative;
-  width: calc(var(--inv-slot-size) * 0.56);
-  height: calc(var(--inv-slot-size) * 0.56);
+  width: calc(var(--inv-slot-size) * 0.68);
+  height: calc(var(--inv-slot-size) * 0.82);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -90,7 +90,15 @@
 }
 
 .fire-bar-3 {
-  animation: furnaceFireWave 0.62s ease-in-out 0.28s infinite alternate;
+  animation: furnaceFireWave 0.48s ease-in-out 0.06s infinite alternate;
+}
+
+.fire-bar-4 {
+  animation: furnaceFireWave 0.58s ease-in-out 0.22s infinite alternate;
+}
+
+.fire-bar-5 {
+  animation: furnaceFireWave 0.46s ease-in-out 0.3s infinite alternate;
 }
 
 @keyframes furnaceFireWave {

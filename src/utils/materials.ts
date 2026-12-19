@@ -53,6 +53,11 @@ import {
   ITEM_IRON_SHOVEL,
   ITEM_IRON_SWORD,
   ITEM_IRON_HOE,
+  BLOCK_IRON_BLOCK,
+  BLOCK_GOLD_BLOCK,
+  BLOCK_DIAMOND_BLOCK,
+  ITEM_BUCKET,
+  ITEM_WATER_BUCKET,
 } from "./constants";
 
 const textureLoader = new THREE.TextureLoader();
@@ -123,6 +128,11 @@ const TEXTURE_URLS = {
   ironPickaxe: `${BASE_URL}textures/Instruments/Iron/Iron_pickaxe(texture).webp`,
   ironShovel: `${BASE_URL}textures/Instruments/Iron/Iron_shovel(texture).webp`,
   ironSword: `${BASE_URL}textures/Instruments/Iron/Iron_sword(texture).webp`,
+  ironBlock: `${BASE_URL}textures/MiniralsBlocks/Iron_block(texture).webp`,
+  goldBlock: `${BASE_URL}textures/MiniralsBlocks/Golden_block(texture).webp`,
+  diamondBlock: `${BASE_URL}textures/MiniralsBlocks/Diamond_block(texture).webp`,
+  bucket: `${BASE_URL}textures/Instruments/Bucket/Bucket(texture).webp`,
+  bucketWater: `${BASE_URL}textures/Instruments/Bucket/Bucket_water(texture).webp`,
 } as const;
 
 // Слот 13: Пиксельное пламя факела
@@ -332,6 +342,9 @@ const ATLAS_IMAGE_SLOTS: readonly [slot: number, img: HTMLImageElement][] = [
   [22, loadImage(TEXTURE_URLS.furnaceFrontOn, rebuildAtlas)],
   [23, loadImage(TEXTURE_URLS.goldOre, rebuildAtlas)],
   [24, loadImage(TEXTURE_URLS.diamondOre, rebuildAtlas)],
+  [25, loadImage(TEXTURE_URLS.ironBlock, rebuildAtlas)],
+  [26, loadImage(TEXTURE_URLS.goldBlock, rebuildAtlas)],
+  [27, loadImage(TEXTURE_URLS.diamondBlock, rebuildAtlas)],
 ];
 
 const ATLAS_CANVAS_SLOTS: readonly [slot: number, canvas: HTMLCanvasElement][] =
@@ -719,6 +732,11 @@ const BLOCK_AND_ITEM_TEXTURES: Record<number, THREE.Texture> = {
   [ITEM_IRON_SHOVEL]: loadParticleTexture(TEXTURE_URLS.ironShovel),
   [ITEM_IRON_SWORD]: loadParticleTexture(TEXTURE_URLS.ironSword),
   [ITEM_IRON_HOE]: loadParticleTexture(TEXTURE_URLS.ironHoe),
+  [BLOCK_IRON_BLOCK]: loadParticleTexture(TEXTURE_URLS.ironBlock),
+  [BLOCK_GOLD_BLOCK]: loadParticleTexture(TEXTURE_URLS.goldBlock),
+  [BLOCK_DIAMOND_BLOCK]: loadParticleTexture(TEXTURE_URLS.diamondBlock),
+  [ITEM_BUCKET]: loadParticleTexture(TEXTURE_URLS.bucket),
+  [ITEM_WATER_BUCKET]: loadParticleTexture(TEXTURE_URLS.bucketWater),
 };
 
 export function getBlockTexture(blockType: number): THREE.Texture {
@@ -774,7 +792,12 @@ const iconUrlCache: Record<number, string> = {
   [ITEM_IRON_SHOVEL]: TEXTURE_URLS.ironShovel,
   [ITEM_IRON_SWORD]: TEXTURE_URLS.ironSword,
   [ITEM_IRON_HOE]: TEXTURE_URLS.ironHoe,
+  [BLOCK_IRON_BLOCK]: TEXTURE_URLS.ironBlock,
+  [BLOCK_GOLD_BLOCK]: TEXTURE_URLS.goldBlock,
+  [BLOCK_DIAMOND_BLOCK]: TEXTURE_URLS.diamondBlock,
   [BLOCK_WATER]: waterCanvas.toDataURL(),
+  [ITEM_BUCKET]: TEXTURE_URLS.bucket,
+  [ITEM_WATER_BUCKET]: TEXTURE_URLS.bucketWater,
 };
 
 const torchIconImg = new Image();
@@ -848,12 +871,12 @@ type FaceTextures6 = readonly [
 ];
 
 const TORCH_DROP_TEXTURES: FaceTextures6 = [
-  torchWoodSideTexture,
-  torchWoodSideTexture,
+  torchHeldSideTexture,
+  torchHeldSideTexture,
   torchFlameTexture,
   torchWoodBottomTexture,
-  torchWoodSideTexture,
-  torchWoodSideTexture,
+  torchHeldSideTexture,
+  torchHeldSideTexture,
 ];
 
 const MULTI_FACE_DROP_TEXTURES: Record<number, FaceTextures6> = {
@@ -915,11 +938,20 @@ export function getDroppedItemMaterials(
   } else {
     const tex = getBlockTexture(blockType);
     const isFlatItem = !isPlaceableItem(blockType);
-    droppedItemMaterialsCache[blockType] = new THREE.MeshBasicMaterial({
-      map: tex,
-      alphaTest: isFlatItem ? 0.5 : 0,
-      vertexColors: isFlatItem,
-    });
+    if (isFlatItem) {
+      droppedItemMaterialsCache[blockType] = [
+        new THREE.MeshBasicMaterial({
+          map: tex,
+          alphaTest: 0.5,
+          vertexColors: true,
+        }),
+        droppedSideMaterial,
+      ];
+    } else {
+      droppedItemMaterialsCache[blockType] = new THREE.MeshBasicMaterial({
+        map: tex,
+      });
+    }
   }
 
   return droppedItemMaterialsCache[blockType];
@@ -964,24 +996,37 @@ export function getHeldItemMaterials(
     const isFlatItem = !isPlaceableItem(blockType);
     const isLeaves = blockType === BLOCK_OAK_LEAVES;
 
-    heldItemMaterialsCache[blockType] = new THREE.MeshLambertMaterial({
-      map: tex,
-      alphaTest: isFlatItem ? 0.5 : 0,
-      vertexColors: isFlatItem,
-      color: isLeaves ? new THREE.Color(0.45, 0.65, 0.45) : undefined,
-    });
+    if (isFlatItem) {
+      heldItemMaterialsCache[blockType] = [
+        new THREE.MeshLambertMaterial({
+          map: tex,
+          alphaTest: 0.5,
+          vertexColors: true,
+        }),
+        heldSideMaterial,
+      ];
+    } else {
+      heldItemMaterialsCache[blockType] = new THREE.MeshLambertMaterial({
+        map: tex,
+        color: isLeaves ? new THREE.Color(0.45, 0.65, 0.45) : undefined,
+      });
+    }
   }
 
   return heldItemMaterialsCache[blockType];
 }
 // ===============================================
-// 4. ОБЪЁМНАЯ 3D-ГЕОМЕТРИЯ ДЛЯ ВЫБРОШЕННЫХ ПРЕДМЕТОВ
+// 4. ОБЪЁМНАЯ 3D-ГЕОМЕТРИЯ ДЛЯ ВЫБРОШЕННЫХ И ДЕРЖИМЫХ ПРЕДМЕТОВ
 // ===============================================
+const droppedSideMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+const heldSideMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+
 const blockDropGeo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
-const torchDropGeo = new THREE.BoxGeometry(0.11, 0.42, 0.11);
-const fallbackItemGeo = new THREE.BoxGeometry(0.45, 0.45, 0.04);
+const torchDropGeo = new THREE.BoxGeometry(0.11, 0.48, 0.11);
+const fallbackItemGeo = new THREE.PlaneGeometry(0.45, 0.45);
 const extrudedGeoCache: Record<number, THREE.BufferGeometry> = {};
 const extrudedScratch = document.createElement("canvas");
+const sidePixelColor = new THREE.Color();
 
 function buildExtrudedItemGeometry(
   img: HTMLImageElement,
@@ -1008,6 +1053,7 @@ function buildExtrudedItemGeometry(
   }
 
   const solid = new Uint8Array(gridSize * gridSize);
+  const pixelIndices = new Int32Array(gridSize * gridSize);
   let minX = gridSize,
     maxX = -1,
     minY = gridSize,
@@ -1017,8 +1063,10 @@ function buildExtrudedItemGeometry(
     const sy = Math.min(h - 1, Math.floor(((py + 0.5) / gridSize) * h));
     for (let px = 0; px < gridSize; px++) {
       const sx = Math.min(w - 1, Math.floor(((px + 0.5) / gridSize) * w));
-      const alpha = pixels[(sy * w + sx) * 4 + 3];
-      if (alpha > 128) {
+      const pIdx = (sy * w + sx) * 4;
+      pixelIndices[py * gridSize + px] = pIdx;
+
+      if (pixels[pIdx + 3] > 128) {
         solid[py * gridSize + px] = 1;
         if (px < minX) minX = px;
         if (px > maxX) maxX = px;
@@ -1036,6 +1084,8 @@ function buildExtrudedItemGeometry(
   const centerY = (minY + maxY + 1) / 2;
   const scale = 0.54 / Math.max(cropW, cropH);
   const halfZ = 0.022;
+  const capZ = halfZ + 0.0006;
+  const eps = 0.0008;
 
   const positions: number[] = [];
   const normals: number[] = [];
@@ -1060,26 +1110,15 @@ function buildExtrudedItemGeometry(
     uv1: [number, number],
     uv2: [number, number],
     uv3: [number, number],
-    shade: number,
+    r: number,
+    g: number,
+    b: number,
   ) => {
     const vOffset = positions.length / 3;
     positions.push(...p0, ...p1, ...p2, ...p3);
     normals.push(...norm, ...norm, ...norm, ...norm);
     uvs.push(...uv0, ...uv1, ...uv2, ...uv3);
-    colors.push(
-      shade,
-      shade,
-      shade,
-      shade,
-      shade,
-      shade,
-      shade,
-      shade,
-      shade,
-      shade,
-      shade,
-      shade,
-    );
+    colors.push(r, g, b, r, g, b, r, g, b, r, g, b);
     indices.push(
       vOffset,
       vOffset + 1,
@@ -1090,104 +1129,164 @@ function buildExtrudedItemGeometry(
     );
   };
 
+  // Группа 0: цельные передняя и задняя грани (без внутренних стыков!)
+  const xMin = (minX - centerX) * scale;
+  const xMax = (maxX + 1 - centerX) * scale;
+  const yMax = (centerY - minY) * scale;
+  const yMin = (centerY - (maxY + 1)) * scale;
+
+  const uMin = minX / gridSize;
+  const uMax = (maxX + 1) / gridSize;
+  const vTop = 1.0 - minY / gridSize;
+  const vBottom = 1.0 - (maxY + 1) / gridSize;
+
+  pushQuad(
+    [xMin, yMin, capZ],
+    [xMax, yMin, capZ],
+    [xMax, yMax, capZ],
+    [xMin, yMax, capZ],
+    [0, 0, 1],
+    [uMin, vBottom],
+    [uMax, vBottom],
+    [uMax, vTop],
+    [uMin, vTop],
+    1.0,
+    1.0,
+    1.0,
+  );
+
+  pushQuad(
+    [xMax, yMin, -capZ],
+    [xMin, yMin, -capZ],
+    [xMin, yMax, -capZ],
+    [xMax, yMax, -capZ],
+    [0, 0, -1],
+    [uMax, vBottom],
+    [uMin, vBottom],
+    [uMin, vTop],
+    [uMax, vTop],
+    0.95,
+    0.95,
+    0.95,
+  );
+
+  const frontBackIndices = indices.length;
+
+  // Группа 1: сплошные цветные боковые стенки (без alphaTest и дыр)
   for (let py = minY; py <= maxY; py++) {
     for (let px = minX; px <= maxX; px++) {
       if (!isOpaque(px, py)) continue;
+
+      const pIdx = pixelIndices[py * gridSize + px];
+      sidePixelColor.setRGB(
+        pixels[pIdx] / 255,
+        pixels[pIdx + 1] / 255,
+        pixels[pIdx + 2] / 255,
+        THREE.SRGBColorSpace,
+      );
 
       const x0 = (px - centerX) * scale;
       const x1 = (px + 1 - centerX) * scale;
       const y1 = (centerY - py) * scale;
       const y0 = (centerY - (py + 1)) * scale;
 
-      const u0 = px / gridSize;
-      const u1 = (px + 1) / gridSize;
-      const vTop = 1.0 - py / gridSize;
-      const vBottom = 1.0 - (py + 1) / gridSize;
-
-      const uMid = (px + 0.5) / gridSize;
-      const vMid = 1.0 - (py + 0.5) / gridSize;
-      const midUV: [number, number] = [uMid, vMid];
-
+      // Сплошная непрозрачная подложка под перед/зад, чтобы стыки никогда не просвечивали
       pushQuad(
-        [x0, y0, halfZ],
-        [x1, y0, halfZ],
-        [x1, y1, halfZ],
-        [x0, y1, halfZ],
+        [x0 - eps, y0 - eps, halfZ],
+        [x1 + eps, y0 - eps, halfZ],
+        [x1 + eps, y1 + eps, halfZ],
+        [x0 - eps, y1 + eps, halfZ],
         [0, 0, 1],
-        [u0, vBottom],
-        [u1, vBottom],
-        [u1, vTop],
-        [u0, vTop],
-        1.0,
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        sidePixelColor.r,
+        sidePixelColor.g,
+        sidePixelColor.b,
       );
 
       pushQuad(
-        [x1, y0, -halfZ],
-        [x0, y0, -halfZ],
-        [x0, y1, -halfZ],
-        [x1, y1, -halfZ],
+        [x1 + eps, y0 - eps, -halfZ],
+        [x0 - eps, y0 - eps, -halfZ],
+        [x0 - eps, y1 + eps, -halfZ],
+        [x1 + eps, y1 + eps, -halfZ],
         [0, 0, -1],
-        [u1, vBottom],
-        [u0, vBottom],
-        [u0, vTop],
-        [u1, vTop],
-        0.95,
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        sidePixelColor.r * 0.95,
+        sidePixelColor.g * 0.95,
+        sidePixelColor.b * 0.95,
       );
 
       if (!isOpaque(px - 1, py)) {
+        const s = 0.78;
         pushQuad(
-          [x0, y0, -halfZ],
-          [x0, y0, halfZ],
-          [x0, y1, halfZ],
-          [x0, y1, -halfZ],
+          [x0, y0 - eps, -halfZ],
+          [x0, y0 - eps, halfZ],
+          [x0, y1 + eps, halfZ],
+          [x0, y1 + eps, -halfZ],
           [-1, 0, 0],
-          midUV,
-          midUV,
-          midUV,
-          midUV,
-          0.78,
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          sidePixelColor.r * s,
+          sidePixelColor.g * s,
+          sidePixelColor.b * s,
         );
       }
       if (!isOpaque(px + 1, py)) {
+        const s = 0.78;
         pushQuad(
-          [x1, y0, halfZ],
-          [x1, y0, -halfZ],
-          [x1, y1, -halfZ],
-          [x1, y1, halfZ],
+          [x1, y0 - eps, halfZ],
+          [x1, y0 - eps, -halfZ],
+          [x1, y1 + eps, -halfZ],
+          [x1, y1 + eps, halfZ],
           [1, 0, 0],
-          midUV,
-          midUV,
-          midUV,
-          midUV,
-          0.78,
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          sidePixelColor.r * s,
+          sidePixelColor.g * s,
+          sidePixelColor.b * s,
         );
       }
       if (!isOpaque(px, py - 1)) {
+        const s = 0.9;
         pushQuad(
-          [x0, y1, halfZ],
-          [x1, y1, halfZ],
-          [x1, y1, -halfZ],
-          [x0, y1, -halfZ],
+          [x0 - eps, y1, halfZ],
+          [x1 + eps, y1, halfZ],
+          [x1 + eps, y1, -halfZ],
+          [x0 - eps, y1, -halfZ],
           [0, 1, 0],
-          midUV,
-          midUV,
-          midUV,
-          midUV,
-          0.9,
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          sidePixelColor.r * s,
+          sidePixelColor.g * s,
+          sidePixelColor.b * s,
         );
       }
       if (!isOpaque(px, py + 1)) {
+        const s = 0.68;
         pushQuad(
-          [x0, y0, -halfZ],
-          [x1, y0, -halfZ],
-          [x1, y0, halfZ],
-          [x0, y0, halfZ],
+          [x0 - eps, y0, -halfZ],
+          [x1 + eps, y0, -halfZ],
+          [x1 + eps, y0, halfZ],
+          [x0 - eps, y0, halfZ],
           [0, -1, 0],
-          midUV,
-          midUV,
-          midUV,
-          midUV,
-          0.68,
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          sidePixelColor.r * s,
+          sidePixelColor.g * s,
+          sidePixelColor.b * s,
         );
       }
     }
@@ -1199,6 +1298,9 @@ function buildExtrudedItemGeometry(
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
+  geo.clearGroups();
+  geo.addGroup(0, frontBackIndices, 0);
+  geo.addGroup(frontBackIndices, indices.length - frontBackIndices, 1);
   return geo;
 }
 

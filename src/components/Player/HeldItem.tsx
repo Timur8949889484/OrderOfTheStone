@@ -10,6 +10,12 @@ import {
 } from "../../utils/materials";
 import {
   IS_MOBILE,
+  ITEM_BUCKET,
+  ITEM_COAL,
+  ITEM_DIAMOND,
+  ITEM_GOLD_INGOT,
+  ITEM_IRON_INGOT,
+  ITEM_WATER_BUCKET,
   isPlaceableItem,
   isTorchBlock,
 } from "../../utils/constants";
@@ -24,7 +30,14 @@ interface HeldItemProps {
 
 const SWING_SPEED = 4.6;
 const TORCH_DAY_COLOR = new THREE.Color("#ffffff");
-
+const HELD_UPRIGHT_ITEMS = new Set([
+  ITEM_BUCKET,
+  ITEM_WATER_BUCKET,
+  ITEM_COAL,
+  ITEM_IRON_INGOT,
+  ITEM_GOLD_INGOT,
+  ITEM_DIAMOND,
+]);
 export function HeldItem({
   visible = true,
   isPaused = false,
@@ -164,6 +177,18 @@ export function HeldItem({
         ],
         rotation: [0.22, -0.68, 0.08] as [number, number, number],
         scale: 1.05 * sizeMult,
+      };
+    }
+
+    if (HELD_UPRIGHT_ITEMS.has(blockType)) {
+      return {
+        position: [0.44 + shiftX, -0.28 + shiftY, -0.85] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0.04, -0.25, 0] as [number, number, number],
+        scale: 0.65 * sizeMult,
       };
     }
 
@@ -327,8 +352,8 @@ export function HeldItem({
       <ambientLight ref={ambientLightRef} intensity={1.35} />
       <directionalLight
         ref={dirLightRef}
-        position={[1.5, 2.5, 2]}
-        intensity={1.1}
+        position={[-0.8, 2.5, 2.2]}
+        intensity={1.15}
       />
 
       {visible && blockType !== 0 && geometry && materials && (

@@ -12,7 +12,7 @@
 .inventory-layout {
   --inv-slot-size: min(82px, 8.8vw, 12vh);
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 10px;
   max-width: 98vw;
   max-height: 96dvh;
@@ -45,6 +45,7 @@
   outline: 4px solid #000000;
   padding: 16px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -71,7 +72,29 @@
   border-right: 4px solid #777777;
   overflow-y: auto;
   flex: 1;
+  min-height: 0;
   align-content: start;
+
+  &::-webkit-scrollbar {
+    width: 12px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background-color: #2b2b2b;
+    border-left: 2px solid #1b1b1b;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: #8b8b8b;
+    border-top: 2px solid #ffffff;
+    border-left: 2px solid #ffffff;
+    border-bottom: 2px solid #555555;
+    border-right: 2px solid #555555;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: #a3a3a3;
+  }
 }
 
 .recipe-slot {

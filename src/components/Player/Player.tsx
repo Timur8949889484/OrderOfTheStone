@@ -36,7 +36,15 @@ interface PlayerProps {
   posRef: React.MutableRefObject<{ x: number; y: number; z: number }>;
   onBlockBreak: (x: number, y: number, z: number, blockType?: number) => void;
   onBlockPlace: (x: number, y: number, z: number, blockType: number) => void;
-  onMiningHit: (x: number, y: number, z: number, blockType?: number) => void;
+  onMiningHit: (
+    x: number,
+    y: number,
+    z: number,
+    blockType?: number,
+    nx?: number,
+    ny?: number,
+    nz?: number,
+  ) => void;
   onOpenInventory?: (craftSize?: 2 | 3) => void;
   onOpenFurnace?: (furnaceKey: string) => void;
 }

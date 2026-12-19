@@ -36,6 +36,10 @@ import {
   ITEM_IRON_HOE,
   ITEM_IRON_SHOVEL,
   ITEM_IRON_SWORD,
+  BLOCK_IRON_BLOCK,
+  BLOCK_GOLD_BLOCK,
+  BLOCK_DIAMOND_BLOCK,
+  ITEM_BUCKET,
 } from "./constants";
 
 export interface CraftingResult {
@@ -105,6 +109,25 @@ function createToolSet(
   ];
 }
 
+function createCompressionRecipes(
+  itemId: number,
+  blockId: number,
+): CraftingRecipe[] {
+  return [
+    {
+      kind: "shaped",
+      pattern: ["MMM", "MMM", "MMM"],
+      key: { M: itemId },
+      result: { itemId: blockId, count: 1 },
+    },
+    {
+      kind: "shapeless",
+      ingredients: [blockId],
+      result: { itemId, count: 9 },
+    },
+  ];
+}
+
 export const CRAFTING_RECIPES: CraftingRecipe[] = [
   // 1. Базовые рецепты (работают и в 2x2, и в 3x3)
   {
@@ -135,6 +158,12 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     pattern: ["CCC", "C C", "CCC"],
     key: { C: BLOCK_COBBLESTONE },
     result: { itemId: BLOCK_FURNACE, count: 1 },
+  },
+  {
+    kind: "shaped",
+    pattern: ["I I", " I "],
+    key: { I: ITEM_IRON_INGOT },
+    result: { itemId: ITEM_BUCKET, count: 1 },
   },
 
   ...createToolSet(BLOCK_OAK_PLANKS, {
@@ -172,6 +201,9 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     sword: ITEM_IRON_SWORD,
     hoe: ITEM_IRON_HOE,
   }),
+  ...createCompressionRecipes(ITEM_IRON_INGOT, BLOCK_IRON_BLOCK),
+  ...createCompressionRecipes(ITEM_GOLD_INGOT, BLOCK_GOLD_BLOCK),
+  ...createCompressionRecipes(ITEM_DIAMOND, BLOCK_DIAMOND_BLOCK),
 ];
 
 function matchShapeless(

@@ -26,7 +26,7 @@ function createPhysics(
   const shrink = new Float32Array(count);
   const delay = new Float32Array(count);
 
-  const spread = 0.6;
+  const spread = 0.28;
   for (let i = 0; i < count; i++) {
     pos[i * 3] = position[0] + (Math.random() - 0.5) * spread;
     pos[i * 3 + 1] = position[1] + (Math.random() - 0.5) * spread;
@@ -36,7 +36,7 @@ function createPhysics(
     vel[i * 3 + 1] = Math.random() * 2.5 * speedMultiplier + 0.5;
     vel[i * 3 + 2] = (Math.random() - 0.5) * 3 * speedMultiplier;
 
-    scale[i] = Math.random() * 0.2 + 0.1;
+    scale[i] = Math.random() * 0.13 + 0.09;
     shrink[i] = Math.random() * 0.8 + 0.5;
     delay[i] = Math.random() * 0.1 + 0.1;
   }
@@ -156,6 +156,7 @@ export const BlockParticles = ({
       <planeGeometry args={[1, 1]} />
       <meshBasicMaterial
         map={texture}
+        color="#bcbcbc"
         side={THREE.DoubleSide}
         transparent
         alphaTest={0.1}

@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect } from "react";
 import type * as THREE from "three";
 import { BlockParticles } from "../Particles/BlockParticles";
 import { getBlockTexture } from "../../utils/materials";
-import { BLOCK_SIZE } from "../../utils/constants";
+import { BLOCK_SIZE, isTorchBlock } from "../../utils/constants";
 import { gameEvents } from "../../utils/gameEvents";
 
 interface ParticleBurst {
@@ -23,7 +23,10 @@ export const ParticleManager = () => {
   useEffect(() => {
     const unsubMining = gameEvents.on(
       "spawn-mining-particles",
-      ({ x, y, z, blockType }) => {
+      ({ x, y, z, blockType, nx = 0, ny = 0, nz = 0 }) => {
+        if (isTorchBlock(blockType)) return;
+
+        const offset = BLOCK_SIZE * 0.6;
         setParticleBursts((prev) => {
           if (prev.length > 15) return prev;
           return [
@@ -31,13 +34,13 @@ export const ParticleManager = () => {
             {
               id: performance.now() + Math.random(),
               position: [
-                x * BLOCK_SIZE,
-                (y - 0.5) * BLOCK_SIZE,
-                z * BLOCK_SIZE,
+                x * BLOCK_SIZE + nx * offset,
+                (y - 0.5) * BLOCK_SIZE + ny * offset,
+                z * BLOCK_SIZE + nz * offset,
               ],
               texture: getBlockTexture(blockType),
-              count: 3,
-              speedMultiplier: 0.6,
+              count: 6,
+              speedMultiplier: 0.95,
             },
           ];
         });
@@ -47,6 +50,7 @@ export const ParticleManager = () => {
     const unsubBreak = gameEvents.on(
       "spawn-break-particles",
       ({ x, y, z, blockType }) => {
+        if (isTorchBlock(blockType)) return;
         setParticleBursts((prev) => [
           ...prev.slice(-10),
           {

@@ -4,6 +4,9 @@ export interface GameEventMap {
     y: number;
     z: number;
     blockType: number;
+    nx?: number;
+    ny?: number;
+    nz?: number;
   };
   "spawn-break-particles": {
     x: number;

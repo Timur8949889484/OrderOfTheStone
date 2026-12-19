@@ -37,6 +37,8 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
   );
 
   const cursorRef = useRef<HTMLDivElement>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
+  const recipePanelRef = useRef<HTMLDivElement>(null);
   const pointerPosRef = useRef({ x: -9999, y: -9999 });
   const cooldownRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
@@ -66,6 +68,25 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
       cursorRef.current.style.top = `${pointerPosRef.current.y}px`;
     }
   }, [cursorItem]);
+
+  useLayoutEffect(() => {
+    if (!isBookOpen) return;
+    const syncHeight = () => {
+      if (windowRef.current && recipePanelRef.current) {
+        recipePanelRef.current.style.maxHeight = `${windowRef.current.offsetHeight}px`;
+      }
+    };
+    syncHeight();
+
+    const observer = new ResizeObserver(syncHeight);
+    if (windowRef.current) observer.observe(windowRef.current);
+    window.addEventListener("resize", syncHeight);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncHeight);
+    };
+  }, [isBookOpen, craftSize, singleMode]);
 
   useEffect(() => {
     let rafId = 0;
@@ -218,7 +239,7 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
         onPointerDown={(e) => e.stopPropagation()}
       >
         {isBookOpen && (
-          <div className="recipe-book-panel">
+          <div className="recipe-book-panel" ref={recipePanelRef}>
             <div className="recipe-book-header">РЕЦЕПТЫ</div>
             <div className="recipe-book-grid">
               {visibleRecipes.map((recipe, idx) => {
@@ -253,7 +274,7 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
           </div>
         )}
 
-        <div className="inventory-window">
+        <div className="inventory-window" ref={windowRef}>
           <div className="inventory-header">
             <span className="inventory-title">
               {craftSize === 3 ? "ВЕРСТАК" : "ИНВЕНТАРЬ"}

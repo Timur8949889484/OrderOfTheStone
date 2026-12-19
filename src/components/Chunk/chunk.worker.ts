@@ -259,7 +259,7 @@ function pushTorchBox(
     const ly = minY + (maxY - minY) * uy;
     const lz = minZ + (maxZ - minZ) * uz;
 
-    const px = isWall ? lx * cosT + ly * sinT - H + 0.08 : lx;
+    const px = isWall ? lx * cosT + ly * sinT - H - 0.11 : lx;
     const py = isWall ? -lx * sinT + ly * cosT - 0.32 : ly - H;
     const pz = lz;
 

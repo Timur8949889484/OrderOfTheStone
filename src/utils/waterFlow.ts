@@ -6,6 +6,7 @@ import {
   BLOCK_WATER_FLOW_7,
   BLOCK_WATER_FALL,
   isWaterBlock,
+  isTorchBlock,
 } from "./constants";
 import { BOTTOM_STONE_Y } from "./terrain";
 import { getGlobalBlock } from "../store/chunkStore";
@@ -95,40 +96,52 @@ class WaterFlowManager {
       if (curr === BLOCK_WATER) {
         desired = BLOCK_WATER;
       } else if (curr === BLOCK_AIR || isWaterBlock(curr)) {
-        if (isWaterBlock(above)) {
-          desired = BLOCK_WATER_FALL;
-        } else {
-          let minNeighbor = 99;
-          let unloadedNeighbor = false;
+        let minNeighbor = 99;
+        let sourceNeighbors = 0;
+        let unloadedNeighbor = false;
 
-          for (const [dx, dz] of HORIZONTAL_DIRS) {
-            const nx = x + dx;
-            const nz = z + dz;
-            if (nx < 0 || nx >= MAP_SIZE || nz < 0 || nz >= MAP_SIZE) continue;
+        for (const [dx, dz] of HORIZONTAL_DIRS) {
+          const nx = x + dx;
+          const nz = z + dz;
+          if (nx < 0 || nx >= MAP_SIZE || nz < 0 || nz >= MAP_SIZE) continue;
 
-            const nb = getGlobalBlock(nx, y, nz);
-            if (nb === -1) {
-              unloadedNeighbor = true;
-              break;
-            }
-            if (!isWaterBlock(nb)) continue;
+          const nb = getGlobalBlock(nx, y, nz);
+          if (nb === -1) {
+            unloadedNeighbor = true;
+            break;
+          }
+          if (!isWaterBlock(nb)) continue;
 
-            const nbSpread = this.getSpreadLevel(nb);
-            if (nbSpread > 0) {
-              const nbBelow =
-                y > BOTTOM_STONE_Y ? getGlobalBlock(nx, y - 1, nz) : 1;
-              if (nbBelow === BLOCK_AIR || isWaterBlock(nbBelow)) {
-                continue;
-              }
-            }
+          if (nb === BLOCK_WATER) {
+            sourceNeighbors++;
+          }
 
-            if (nbSpread < minNeighbor) {
-              minNeighbor = nbSpread;
+          const nbSpread = this.getSpreadLevel(nb);
+          if (nbSpread > 0) {
+            const nbBelow =
+              y > BOTTOM_STONE_Y ? getGlobalBlock(nx, y - 1, nz) : 1;
+            if (nbBelow === BLOCK_AIR || isWaterBlock(nbBelow)) {
+              continue;
             }
           }
 
-          if (unloadedNeighbor) continue;
+          if (nbSpread < minNeighbor) {
+            minNeighbor = nbSpread;
+          }
+        }
 
+        if (unloadedNeighbor) continue;
+
+        const belowSupportsSource =
+          y === BOTTOM_STONE_Y ||
+          below === BLOCK_WATER ||
+          (below > 0 && !isWaterBlock(below) && !isTorchBlock(below));
+
+        if (sourceNeighbors >= 2 && belowSupportsSource) {
+          desired = BLOCK_WATER;
+        } else if (isWaterBlock(above)) {
+          desired = BLOCK_WATER_FALL;
+        } else {
           // Плавный шаг +1 (без перескоков и торчащих кубиков)
           const newLevel = minNeighbor + 1;
           desired = newLevel <= 7 ? BLOCK_WATER + newLevel : BLOCK_AIR;

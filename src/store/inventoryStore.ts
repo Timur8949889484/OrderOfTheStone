@@ -389,6 +389,25 @@ class InventoryStore {
     return false;
   }
 
+  // Забирает 1 предмет из активного слота и выдаёт новый (возвращает false, если инвентарь переполнен)
+  consumeAndReplaceActive(newItemId: number): boolean {
+    const slot = this.slots[this.activeSlotIndex];
+    if (!slot || slot.count <= 0) return false;
+
+    if (slot.count === 1) {
+      this.slots[this.activeSlotIndex] = { blockType: newItemId, count: 1 };
+      this.version++;
+      this.notify();
+      return true;
+    }
+
+    slot.count -= 1;
+    const leftover = this.addItem(newItemId, 1);
+    this.version++;
+    this.notify();
+    return leftover === 0;
+  }
+
   consumeSlot(index: number, amount: number = 1): InventorySlot | null {
     if (index < 0 || index >= TOTAL_INVENTORY_SIZE || amount <= 0) return null;
     const slot = this.slots[index];

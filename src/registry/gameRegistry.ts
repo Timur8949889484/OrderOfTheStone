@@ -22,6 +22,8 @@ export interface BlockDef {
   placeable: boolean;
   breakTime: number;
   preferredTool: ToolCategory;
+  requiresTool?: boolean;
+  minToolTier?: number;
   sound: SoundCategory;
   dropId?: number;
   lightLevel?: number;
@@ -35,6 +37,7 @@ export interface ItemDef {
   tool?: {
     category: Exclude<ToolCategory, "none">;
     speedMultiplier: number;
+    tier: number;
   };
 }
 
@@ -75,6 +78,9 @@ export const BLOCK_FURNACE_ON_WEST = 32;
 export const BLOCK_FURNACE_ON_EAST = 33;
 export const BLOCK_GOLD_ORE = 34;
 export const BLOCK_DIAMOND_ORE = 35;
+export const BLOCK_IRON_BLOCK = 36;
+export const BLOCK_GOLD_BLOCK = 37;
+export const BLOCK_DIAMOND_BLOCK = 38;
 
 // --- ID ПРЕДМЕТОВ И ИНСТРУМЕНТОВ ---
 export const ITEM_COAL = 100;
@@ -110,6 +116,8 @@ export const ITEM_IRON_AXE = 126;
 export const ITEM_IRON_SHOVEL = 127;
 export const ITEM_IRON_SWORD = 128;
 export const ITEM_IRON_HOE = 129;
+export const ITEM_BUCKET = 130;
+export const ITEM_WATER_BUCKET = 131;
 
 const uniformSlots = (slot: number): AtlasSlots => ({
   top: slot,
@@ -144,7 +152,7 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 0.65,
+    breakTime: 0.9,
     preferredTool: "shovel",
     sound: "grass",
     dropId: BLOCK_DIRT,
@@ -155,7 +163,7 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 0.55,
+    breakTime: 0.75,
     preferredTool: "shovel",
     sound: "dirt",
     atlasSlots: uniformSlots(2),
@@ -165,8 +173,10 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.2,
+    breakTime: 7.5,
     preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 1,
     sound: "stone",
     dropId: BLOCK_COBBLESTONE,
     atlasSlots: uniformSlots(3),
@@ -176,7 +186,7 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.3,
+    breakTime: 3.0,
     preferredTool: "axe",
     sound: "wood",
     atlasSlots: { top: 5, sideX: 4, sideZ: 4, bottom: 5 },
@@ -186,7 +196,7 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: true,
     placeable: true,
-    breakTime: 0.25,
+    breakTime: 0.3,
     preferredTool: "sword",
     sound: "leaves",
     dropId: 0,
@@ -198,8 +208,10 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.2,
+    breakTime: 10.0,
     preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 1,
     sound: "stone",
     atlasSlots: uniformSlots(10),
   },
@@ -208,8 +220,10 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.35,
+    breakTime: 15.0,
     preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 1,
     sound: "stone",
     dropId: ITEM_COAL,
     atlasSlots: uniformSlots(8),
@@ -219,8 +233,10 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.5,
+    breakTime: 15.0,
     preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 2,
     sound: "stone",
     atlasSlots: uniformSlots(9),
   },
@@ -229,8 +245,10 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.5,
+    breakTime: 15.0,
     preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 3,
     sound: "stone",
     atlasSlots: uniformSlots(23),
   },
@@ -239,18 +257,56 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.8,
+    breakTime: 15.0,
     preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 3,
     sound: "stone",
     dropId: ITEM_DIAMOND,
     atlasSlots: uniformSlots(24),
+  },
+  [BLOCK_IRON_BLOCK]: {
+    id: BLOCK_IRON_BLOCK,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 15.0,
+    preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 2,
+    sound: "stone",
+    atlasSlots: uniformSlots(25),
+  },
+  [BLOCK_GOLD_BLOCK]: {
+    id: BLOCK_GOLD_BLOCK,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 15.0,
+    preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 3,
+    sound: "stone",
+    atlasSlots: uniformSlots(26),
+  },
+  [BLOCK_DIAMOND_BLOCK]: {
+    id: BLOCK_DIAMOND_BLOCK,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 15.0,
+    preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 3,
+    sound: "stone",
+    atlasSlots: uniformSlots(27),
   },
   [BLOCK_OAK_PLANKS]: {
     id: BLOCK_OAK_PLANKS,
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.0,
+    breakTime: 3.0,
     preferredTool: "axe",
     sound: "wood",
     atlasSlots: uniformSlots(11),
@@ -260,7 +316,7 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 0.45,
+    breakTime: 0.75,
     preferredTool: "shovel",
     sound: "dirt",
     atlasSlots: uniformSlots(12),
@@ -270,7 +326,7 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.3,
+    breakTime: 3.75,
     preferredTool: "axe",
     sound: "wood",
     atlasSlots: { top: 7, sideX: 16, sideZ: 17, bottom: 18 },
@@ -283,7 +339,7 @@ for (const id of TORCH_IDS) {
     solid: false,
     transparent: true,
     placeable: true,
-    breakTime: 0.15,
+    breakTime: 0, // <-- моментальная поломка
     preferredTool: "none",
     sound: "wood",
     dropId: BLOCK_TORCH,
@@ -324,8 +380,10 @@ for (const [id, frontFace, lit] of FURNACE_VARIANTS) {
     solid: true,
     transparent: false,
     placeable: true,
-    breakTime: 1.4,
+    breakTime: 12.0,
     preferredTool: "pickaxe",
+    requiresTool: true,
+    minToolTier: 1,
     sound: "stone",
     dropId: BLOCK_FURNACE,
     lightLevel: lit ? 13 : undefined,
@@ -346,130 +404,129 @@ export const ITEM_REGISTRY: Record<number, ItemDef> = {
   [ITEM_WOODEN_PICKAXE]: {
     id: ITEM_WOODEN_PICKAXE,
     maxStack: 1,
-    tool: { category: "pickaxe", speedMultiplier: 2.2 },
+    tool: { category: "pickaxe", speedMultiplier: 2.0, tier: 1 },
   },
   [ITEM_WOODEN_AXE]: {
     id: ITEM_WOODEN_AXE,
     maxStack: 1,
-    tool: { category: "axe", speedMultiplier: 2.2 },
+    tool: { category: "axe", speedMultiplier: 2.0, tier: 1 },
   },
   [ITEM_WOODEN_SHOVEL]: {
     id: ITEM_WOODEN_SHOVEL,
     maxStack: 1,
-    tool: { category: "shovel", speedMultiplier: 2.2 },
+    tool: { category: "shovel", speedMultiplier: 2.0, tier: 1 },
   },
   [ITEM_WOODEN_SWORD]: {
     id: ITEM_WOODEN_SWORD,
     maxStack: 1,
-    tool: { category: "sword", speedMultiplier: 1.5 },
+    tool: { category: "sword", speedMultiplier: 1.5, tier: 1 },
   },
   [ITEM_WOODEN_HOE]: {
     id: ITEM_WOODEN_HOE,
     maxStack: 1,
-    tool: { category: "hoe", speedMultiplier: 1.0 },
+    tool: { category: "hoe", speedMultiplier: 1.0, tier: 1 },
   },
   [ITEM_STONE_PICKAXE]: {
     id: ITEM_STONE_PICKAXE,
     maxStack: 1,
-    tool: { category: "pickaxe", speedMultiplier: 4.0 },
+    tool: { category: "pickaxe", speedMultiplier: 4.0, tier: 2 },
   },
   [ITEM_STONE_AXE]: {
     id: ITEM_STONE_AXE,
     maxStack: 1,
-    tool: { category: "axe", speedMultiplier: 4.0 },
+    tool: { category: "axe", speedMultiplier: 4.0, tier: 2 },
   },
   [ITEM_STONE_SHOVEL]: {
     id: ITEM_STONE_SHOVEL,
     maxStack: 1,
-    tool: { category: "shovel", speedMultiplier: 4.0 },
+    tool: { category: "shovel", speedMultiplier: 4.0, tier: 2 },
   },
   [ITEM_STONE_SWORD]: {
     id: ITEM_STONE_SWORD,
     maxStack: 1,
-    tool: { category: "sword", speedMultiplier: 2.0 },
+    tool: { category: "sword", speedMultiplier: 1.5, tier: 2 },
   },
   [ITEM_STONE_HOE]: {
     id: ITEM_STONE_HOE,
     maxStack: 1,
-    tool: { category: "hoe", speedMultiplier: 1.0 },
-  },
-  [ITEM_IRON_INGOT]: { id: ITEM_IRON_INGOT, maxStack: 64 },
-  [ITEM_GOLD_INGOT]: { id: ITEM_GOLD_INGOT, maxStack: 64 },
-  [ITEM_DIAMOND]: { id: ITEM_DIAMOND, maxStack: 64 },
-  [ITEM_GOLDEN_PICKAXE]: {
-    id: ITEM_GOLDEN_PICKAXE,
-    maxStack: 1,
-    tool: { category: "pickaxe", speedMultiplier: 8.0 },
-  },
-  [ITEM_GOLDEN_AXE]: {
-    id: ITEM_GOLDEN_AXE,
-    maxStack: 1,
-    tool: { category: "axe", speedMultiplier: 8.0 },
-  },
-  [ITEM_GOLDEN_SHOVEL]: {
-    id: ITEM_GOLDEN_SHOVEL,
-    maxStack: 1,
-    tool: { category: "shovel", speedMultiplier: 8.0 },
-  },
-  [ITEM_GOLDEN_SWORD]: {
-    id: ITEM_GOLDEN_SWORD,
-    maxStack: 1,
-    tool: { category: "sword", speedMultiplier: 3.0 },
-  },
-  [ITEM_GOLDEN_HOE]: {
-    id: ITEM_GOLDEN_HOE,
-    maxStack: 1,
-    tool: { category: "hoe", speedMultiplier: 1.0 },
-  },
-  [ITEM_DIAMOND_PICKAXE]: {
-    id: ITEM_DIAMOND_PICKAXE,
-    maxStack: 1,
-    tool: { category: "pickaxe", speedMultiplier: 6.5 },
-  },
-  [ITEM_DIAMOND_AXE]: {
-    id: ITEM_DIAMOND_AXE,
-    maxStack: 1,
-    tool: { category: "axe", speedMultiplier: 6.5 },
-  },
-  [ITEM_DIAMOND_SHOVEL]: {
-    id: ITEM_DIAMOND_SHOVEL,
-    maxStack: 1,
-    tool: { category: "shovel", speedMultiplier: 6.5 },
-  },
-  [ITEM_DIAMOND_SWORD]: {
-    id: ITEM_DIAMOND_SWORD,
-    maxStack: 1,
-    tool: { category: "sword", speedMultiplier: 3.5 },
-  },
-  [ITEM_DIAMOND_HOE]: {
-    id: ITEM_DIAMOND_HOE,
-    maxStack: 1,
-    tool: { category: "hoe", speedMultiplier: 1.0 },
+    tool: { category: "hoe", speedMultiplier: 1.0, tier: 2 },
   },
   [ITEM_IRON_PICKAXE]: {
     id: ITEM_IRON_PICKAXE,
     maxStack: 1,
-    tool: { category: "pickaxe", speedMultiplier: 5.2 },
+    tool: { category: "pickaxe", speedMultiplier: 6.0, tier: 3 },
   },
   [ITEM_IRON_AXE]: {
     id: ITEM_IRON_AXE,
     maxStack: 1,
-    tool: { category: "axe", speedMultiplier: 5.2 },
+    tool: { category: "axe", speedMultiplier: 6.0, tier: 3 },
   },
   [ITEM_IRON_SHOVEL]: {
     id: ITEM_IRON_SHOVEL,
     maxStack: 1,
-    tool: { category: "shovel", speedMultiplier: 5.2 },
+    tool: { category: "shovel", speedMultiplier: 6.0, tier: 3 },
   },
   [ITEM_IRON_SWORD]: {
     id: ITEM_IRON_SWORD,
     maxStack: 1,
-    tool: { category: "sword", speedMultiplier: 2.7 },
+    tool: { category: "sword", speedMultiplier: 1.5, tier: 3 },
   },
   [ITEM_IRON_HOE]: {
     id: ITEM_IRON_HOE,
     maxStack: 1,
-    tool: { category: "hoe", speedMultiplier: 1.0 },
+    tool: { category: "hoe", speedMultiplier: 1.0, tier: 3 },
+  },
+  [ITEM_BUCKET]: { id: ITEM_BUCKET, maxStack: 16 },
+  [ITEM_WATER_BUCKET]: { id: ITEM_WATER_BUCKET, maxStack: 1 },
+  [ITEM_DIAMOND_PICKAXE]: {
+    id: ITEM_DIAMOND_PICKAXE,
+    maxStack: 1,
+    tool: { category: "pickaxe", speedMultiplier: 8.0, tier: 4 },
+  },
+  [ITEM_DIAMOND_AXE]: {
+    id: ITEM_DIAMOND_AXE,
+    maxStack: 1,
+    tool: { category: "axe", speedMultiplier: 8.0, tier: 4 },
+  },
+  [ITEM_DIAMOND_SHOVEL]: {
+    id: ITEM_DIAMOND_SHOVEL,
+    maxStack: 1,
+    tool: { category: "shovel", speedMultiplier: 8.0, tier: 4 },
+  },
+  [ITEM_DIAMOND_SWORD]: {
+    id: ITEM_DIAMOND_SWORD,
+    maxStack: 1,
+    tool: { category: "sword", speedMultiplier: 1.5, tier: 4 },
+  },
+  [ITEM_DIAMOND_HOE]: {
+    id: ITEM_DIAMOND_HOE,
+    maxStack: 1,
+    tool: { category: "hoe", speedMultiplier: 1.0, tier: 4 },
+  },
+  [ITEM_GOLDEN_PICKAXE]: {
+    id: ITEM_GOLDEN_PICKAXE,
+    maxStack: 1,
+    tool: { category: "pickaxe", speedMultiplier: 12.0, tier: 1 },
+  },
+  [ITEM_GOLDEN_AXE]: {
+    id: ITEM_GOLDEN_AXE,
+    maxStack: 1,
+    tool: { category: "axe", speedMultiplier: 12.0, tier: 1 },
+  },
+  [ITEM_GOLDEN_SHOVEL]: {
+    id: ITEM_GOLDEN_SHOVEL,
+    maxStack: 1,
+    tool: { category: "shovel", speedMultiplier: 12.0, tier: 1 },
+  },
+  [ITEM_GOLDEN_SWORD]: {
+    id: ITEM_GOLDEN_SWORD,
+    maxStack: 1,
+    tool: { category: "sword", speedMultiplier: 1.5, tier: 1 },
+  },
+  [ITEM_GOLDEN_HOE]: {
+    id: ITEM_GOLDEN_HOE,
+    maxStack: 1,
+    tool: { category: "hoe", speedMultiplier: 1.0, tier: 1 },
   },
 };
 
@@ -518,15 +575,37 @@ export function getBlockBreakTime(blockType: number): number {
   return BLOCK_REGISTRY[blockType]?.breakTime ?? 1.0;
 }
 
+export function canHarvestBlock(
+  heldItemId: number | undefined,
+  blockType: number,
+): boolean {
+  const block = BLOCK_REGISTRY[blockType];
+  if (!block || !block.requiresTool) return true;
+
+  const tool = heldItemId ? ITEM_REGISTRY[heldItemId]?.tool : undefined;
+  if (!tool) return false;
+
+  return (
+    tool.category === block.preferredTool &&
+    tool.tier >= (block.minToolTier ?? 1)
+  );
+}
+
 export function getMiningSpeedMultiplier(
   heldItemId: number | undefined,
   blockType: number,
 ): number {
-  if (!heldItemId) return 1;
   const block = BLOCK_REGISTRY[blockType];
-  const tool = ITEM_REGISTRY[heldItemId]?.tool;
-  if (!block || !tool) return 1;
-  return tool.category === block.preferredTool ? tool.speedMultiplier : 1;
+  const tool = heldItemId ? ITEM_REGISTRY[heldItemId]?.tool : undefined;
+  if (!block || !tool || tool.category !== block.preferredTool) return 1;
+
+  if (block.requiresTool) {
+    return tool.tier >= (block.minToolTier ?? 1)
+      ? tool.speedMultiplier * (10 / 3)
+      : 1;
+  }
+
+  return tool.speedMultiplier;
 }
 
 export function getBlockDropId(blockType: number): number {
