@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { inventoryStore } from "../../store/inventoryStore";
 import {
   customFogUniforms,
+  getBowPullGeometry,
+  getBowPullMaterials,
   getHeldItemGeometry,
   getHeldItemMaterials,
 } from "../../utils/materials";
@@ -18,8 +20,16 @@ import {
   ITEM_WATER_BUCKET,
   isPlaceableItem,
   isTorchBlock,
+  isArmorItem,
+  ITEM_BREAD,
+  ITEM_WHEAT,
+  ITEM_WHEAT_SEEDS,
+  isPlantBlock,
+  BLOCK_GLASS_PANE,
+  ITEM_BOW,
 } from "../../utils/constants";
 import { mobileControls } from "../../utils/mobileControls";
+import { bowState } from "../../utils/bowState";
 
 interface HeldItemProps {
   visible?: boolean;
@@ -37,6 +47,9 @@ const HELD_UPRIGHT_ITEMS = new Set([
   ITEM_IRON_INGOT,
   ITEM_GOLD_INGOT,
   ITEM_DIAMOND,
+  ITEM_WHEAT_SEEDS,
+  ITEM_WHEAT,
+  ITEM_BREAD,
 ]);
 export function HeldItem({
   visible = true,
@@ -47,6 +60,7 @@ export function HeldItem({
   const [blockType, setBlockType] = useState<number>(
     () => inventoryStore.getActiveItem()?.blockType ?? 0,
   );
+  const [bowPullStage, setBowPullStage] = useState<0 | 1 | 2 | 3>(0);
   const [geoVersion, setGeoVersion] = useState(0);
 
   const hudScene = useMemo(() => new THREE.Scene(), []);
@@ -113,7 +127,7 @@ export function HeldItem({
           isSwingingRef.current = true;
           swingProgressRef.current = 0;
         }
-      } else if (e.button === 2) {
+      } else if (e.button === 2 && prevBlockRef.current !== ITEM_BOW) {
         isSwingingRef.current = true;
         swingProgressRef.current = 0;
       }
@@ -142,13 +156,21 @@ export function HeldItem({
   const geometry = useMemo(() => {
     void geoVersion;
     if (!blockType) return null;
+    if (blockType === ITEM_BOW) {
+      return getBowPullGeometry(bowPullStage, () =>
+        setGeoVersion((v) => v + 1),
+      );
+    }
     return getHeldItemGeometry(blockType, () => setGeoVersion((v) => v + 1));
-  }, [blockType, geoVersion]);
+  }, [blockType, bowPullStage, geoVersion]);
 
   const materials = useMemo(() => {
     if (!blockType) return null;
+    if (blockType === ITEM_BOW) {
+      return getBowPullMaterials(bowPullStage);
+    }
     return getHeldItemMaterials(blockType);
-  }, [blockType]);
+  }, [blockType, bowPullStage]);
 
   // Базовая поза в зависимости от типа предмета (+ отступ от кнопок на телефоне)
   const pose = useMemo(() => {
@@ -168,6 +190,23 @@ export function HeldItem({
       };
     }
 
+    if (
+      HELD_UPRIGHT_ITEMS.has(blockType) ||
+      isArmorItem(blockType) ||
+      isPlantBlock(blockType) ||
+      blockType === BLOCK_GLASS_PANE
+    ) {
+      return {
+        position: [0.44 + shiftX, -0.28 + shiftY, -0.85] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0.04, -0.25, 0] as [number, number, number],
+        scale: 0.65 * sizeMult,
+      };
+    }
+
     if (isPlaceableItem(blockType)) {
       return {
         position: [0.48 + shiftX, -0.35 + shiftY, -0.85] as [
@@ -180,15 +219,15 @@ export function HeldItem({
       };
     }
 
-    if (HELD_UPRIGHT_ITEMS.has(blockType)) {
+    if (blockType === ITEM_BOW) {
       return {
-        position: [0.44 + shiftX, -0.28 + shiftY, -0.85] as [
+        position: [0.48 + shiftX, -0.26 + shiftY, -0.78] as [
           number,
           number,
           number,
         ],
-        rotation: [0.04, -0.25, 0] as [number, number, number],
-        scale: 0.65 * sizeMult,
+        rotation: [-0.08, -1.22, 0.9] as [number, number, number],
+        scale: 1.0 * sizeMult,
       };
     }
 
@@ -206,6 +245,15 @@ export function HeldItem({
 
   useFrame(({ gl, scene, camera, size }, delta) => {
     const dt = Math.min(delta, 0.05);
+
+    if (blockType === ITEM_BOW && !isPaused && visible) {
+      const nextStage = bowState.isPulling ? bowState.pullStage : 0;
+      if (nextStage !== bowPullStage) {
+        setBowPullStage(nextStage);
+      }
+    } else if (bowPullStage !== 0) {
+      setBowPullStage(0);
+    }
 
     // 1. Внешний триггер взмаха (например, при установке/разрушении на мобилке)
     if (
@@ -230,7 +278,6 @@ export function HeldItem({
         equipOffsetRef.current = 0;
       }
 
-      // Покачивание при ходьбе
       // Покачивание при ходьбе
       const currPos = playerPosRef.current;
       const lastPos = lastPlayerPosRef.current;
@@ -268,7 +315,7 @@ export function HeldItem({
 
       // Взмах при копании/клике
       const wantsContinuousSwing = IS_MOBILE
-        ? mobileControls.isMining
+        ? mobileControls.isMining && blockType !== ITEM_BOW
         : isLmbHeldRef.current && Boolean(document.pointerLockElement);
 
       if (wantsContinuousSwing && !isSwingingRef.current) {
@@ -300,16 +347,32 @@ export function HeldItem({
         ? Math.sin(swingProgressRef.current * Math.PI)
         : 0;
 
+      const isPullingBow = blockType === ITEM_BOW && bowState.isPulling;
+      const pull = isPullingBow ? bowState.pullProgress : 0;
+      const shake =
+        isPullingBow && pull >= 0.95
+          ? Math.sin(performance.now() * 0.035) * 0.0022
+          : 0;
+
       if (posGroupRef.current) {
         posGroupRef.current.position.set(
-          pose.position[0] + bobX - 0.18 * s,
-          pose.position[1] + bobY - 0.12 * s + equipOffsetRef.current,
-          pose.position[2] - 0.15 * s,
+          pose.position[0] + bobX - 0.18 * s - 0.11 * pull + shake,
+          pose.position[1] +
+            bobY -
+            0.12 * s +
+            equipOffsetRef.current +
+            0.07 * pull +
+            shake * 0.8,
+          pose.position[2] - 0.15 * s + 0.06 * pull,
         );
       }
 
       if (swingGroupRef.current) {
-        swingGroupRef.current.rotation.set(-0.65 * s, 0.45 * s, 0.35 * s);
+        swingGroupRef.current.rotation.set(
+          -0.65 * s + (isPullingBow ? 0.12 * pull : 0),
+          0.45 * s + (isPullingBow ? -0.32 * pull : 0),
+          0.35 * s + (isPullingBow ? -0.14 * pull : 0),
+        );
       }
 
       // Синхронизация яркости руки со временем суток

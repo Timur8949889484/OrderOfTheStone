@@ -7,7 +7,6 @@ import { inventoryStore } from "../../../store/inventoryStore";
 import {
   BLOCK_SIZE,
   IS_MOBILE,
-  MAP_SIZE,
   getBlockBreakTime,
   BLOCK_AIR,
   BLOCK_TORCH,
@@ -28,20 +27,42 @@ import {
   isPlaceableItem,
   getMiningSpeedMultiplier,
   isWaterBlock,
+  isPlantBlock,
+  BLOCK_GRASS,
+  BLOCK_DIRT,
+  BLOCK_FARMLAND,
+  BLOCK_FARMLAND_MOIST,
+  BLOCK_WHEAT_0,
+  ITEM_WHEAT_SEEDS,
+  isFarmlandBlock,
+  ITEM_BREAD,
+  BLOCK_ROSE,
+  BLOCK_SHORT_GRASS,
+  BLOCK_TALL_GRASS,
+  isGlassBlock,
+  ITEM_BOW,
+  ITEM_ARROW,
 } from "../../../utils/constants";
+import { bowState, setCameraFov } from "../../../utils/bowState";
+import { healthStore } from "../../../store/healthStore";
 import { getFurnaceKey } from "../../../store/furnaceStore";
 import { mobileControls } from "../../../utils/mobileControls";
-import { BOTTOM_STONE_Y, BOTTOM_FLOOR_Y } from "../../../utils/terrain";
+import { getWorldConfig } from "../../../utils/worldConfig";
 import { soundManager } from "../../../utils/soundManager";
 import { gameEvents } from "../../../utils/gameEvents";
+import { getItemDef } from "../../../registry/gameRegistry";
+import { farmStore } from "../../../store/farmStore";
 
 const MAX_MINING_DISTANCE = 7.5;
-const MAX_BUILD_Y = 128;
+
 const tempVisualTarget = new THREE.Vector3();
 const tempRaycaster = new THREE.Raycaster();
 const tempNdc = new THREE.Vector2();
 const tempRayDir = new THREE.Vector3();
 const tempHitNormal = new THREE.Vector3();
+const tempBowRight = new THREE.Vector3();
+const tempBowUp = new THREE.Vector3();
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 const TORCH_BY_NORMAL: Record<string, number> = {
   "0,1,0": BLOCK_TORCH,
@@ -58,7 +79,7 @@ interface LocalHitbox {
   max: readonly [number, number, number];
 }
 
-const TORCH_HITBOXES: Record<number, LocalHitbox> = {
+const CUSTOM_HITBOXES: Record<number, LocalHitbox> = {
   [BLOCK_TORCH]: {
     min: [-0.21, -H, -0.21],
     max: [0.21, -H + 0.98, 0.21],
@@ -78,6 +99,18 @@ const TORCH_HITBOXES: Record<number, LocalHitbox> = {
   [BLOCK_TORCH_NORTH]: {
     min: [-0.21, -0.36, H - 0.46],
     max: [0.21, 0.6, H],
+  },
+  [BLOCK_ROSE]: {
+    min: [-0.28, -H, -0.28],
+    max: [0.28, -H + BLOCK_SIZE * 0.65, 0.28],
+  },
+  [BLOCK_SHORT_GRASS]: {
+    min: [-0.52, -H, -0.52],
+    max: [0.52, -H + BLOCK_SIZE * 0.72, 0.52],
+  },
+  [BLOCK_TALL_GRASS]: {
+    min: [-0.55, -H, -0.55],
+    max: [0.55, -H + BLOCK_SIZE * 0.95, 0.55],
   },
 };
 
@@ -180,15 +213,21 @@ export function usePlayerMining({
   const mineTarget = useRef<THREE.Vector3 | null>(null);
   const particleTimer = useRef(0);
   const placeCooldownRef = useRef(0);
+  const mineCooldownUntilRef = useRef(0);
   const blockInteractUntilReleaseRef = useRef(false);
   const craftingCooldownUntilRef = useRef(0);
   const recentlyBrokenRef = useRef<Set<string>>(new Set());
+  const bowChargeTimeRef = useRef(0);
+  const wasDrawingBowRef = useRef(false);
 
   const getVoxelHit = (
     rayOrigin: THREE.Vector3,
     rayDir: THREE.Vector3,
     maxDist: number,
   ) => {
+    const { mapSize, minY } = getWorldConfig();
+    const bottomFloorY = minY - 1;
+
     let x = Math.floor(rayOrigin.x / BLOCK_SIZE + 0.5);
     let y = Math.floor(rayOrigin.y / BLOCK_SIZE + 1.0);
     let z = Math.floor(rayOrigin.z / BLOCK_SIZE + 0.5);
@@ -217,11 +256,11 @@ export function usePlayerMining({
     for (let i = 0; i < 20; i++) {
       if (hitDistance > maxDist) break;
 
-      if (x < 0 || x >= MAP_SIZE || z < 0 || z >= MAP_SIZE) {
+      if (x < 0 || x >= mapSize || z < 0 || z >= mapSize) {
         return null;
       }
 
-      if (y <= BOTTOM_FLOOR_Y) {
+      if (y <= bottomFloorY) {
         return {
           x,
           y,
@@ -237,35 +276,33 @@ export function usePlayerMining({
       const isRecentlyBroken = recentlyBrokenRef.current.has(`${x},${y},${z}`);
 
       if (bType > 0 && !isWaterBlock(bType) && !isRecentlyBroken) {
-        if (isTorchBlock(bType)) {
-          const hb = TORCH_HITBOXES[bType];
-          if (hb) {
-            const cx = x * BLOCK_SIZE;
-            const cy = (y - 0.5) * BLOCK_SIZE;
-            const cz = z * BLOCK_SIZE;
-            const torchT = intersectRayAABB(
-              rayOrigin,
-              rayDir,
-              cx + hb.min[0],
-              cy + hb.min[1],
-              cz + hb.min[2],
-              cx + hb.max[0],
-              cy + hb.max[1],
-              cz + hb.max[2],
+        const hb = CUSTOM_HITBOXES[bType];
+        if (hb) {
+          const cx = x * BLOCK_SIZE;
+          const cy = (y - 0.5) * BLOCK_SIZE;
+          const cz = z * BLOCK_SIZE;
+          const customT = intersectRayAABB(
+            rayOrigin,
+            rayDir,
+            cx + hb.min[0],
+            cy + hb.min[1],
+            cz + hb.min[2],
+            cx + hb.max[0],
+            cy + hb.max[1],
+            cz + hb.max[2],
+            normal,
+          );
+          if (customT !== null && customT <= maxDist) {
+            return {
+              x,
+              y,
+              z,
               normal,
-            );
-            if (torchT !== null && torchT <= maxDist) {
-              return {
-                x,
-                y,
-                z,
-                normal,
-                distance: torchT,
-                blockType: bType,
-                isUnbreakable: false,
-                hitbox: hb,
-              };
-            }
+              distance: customT,
+              blockType: bType,
+              isUnbreakable: false,
+              hitbox: hb,
+            };
           }
         } else {
           return {
@@ -306,6 +343,9 @@ export function usePlayerMining({
     rayDir: THREE.Vector3,
     maxDist: number,
   ) => {
+    const { mapSize, minY } = getWorldConfig();
+    const bottomFloorY = minY - 1;
+
     let x = Math.floor(rayOrigin.x / BLOCK_SIZE + 0.5);
     let y = Math.floor(rayOrigin.y / BLOCK_SIZE + 1.0);
     let z = Math.floor(rayOrigin.z / BLOCK_SIZE + 0.5);
@@ -332,13 +372,7 @@ export function usePlayerMining({
 
     for (let i = 0; i < 20; i++) {
       if (hitDistance > maxDist) break;
-      if (
-        x < 0 ||
-        x >= MAP_SIZE ||
-        z < 0 ||
-        z >= MAP_SIZE ||
-        y <= BOTTOM_FLOOR_Y
-      ) {
+      if (x < 0 || x >= mapSize || z < 0 || z >= mapSize || y <= bottomFloorY) {
         return null;
       }
 
@@ -346,7 +380,12 @@ export function usePlayerMining({
       if (bType === BLOCK_WATER) {
         return { x, y, z };
       }
-      if (bType > 0 && !isWaterBlock(bType) && !isTorchBlock(bType)) {
+      if (
+        bType > 0 &&
+        !isWaterBlock(bType) &&
+        !isTorchBlock(bType) &&
+        !isPlantBlock(bType)
+      ) {
         return null;
       }
 
@@ -392,6 +431,20 @@ export function usePlayerMining({
         vz: rayDir.z * 4.5,
       });
     }
+    blockInteractUntilReleaseRef.current = true;
+    if (!IS_MOBILE) placeCooldownRef.current = 0.25;
+    return true;
+  };
+
+  const tryEatBread = () => {
+    if (blockInteractUntilReleaseRef.current) return false;
+    if (healthStore.isDead || healthStore.hp >= healthStore.maxHp) {
+      return false;
+    }
+
+    healthStore.heal(6); // +3 сердца
+    inventoryStore.consumeActiveItem();
+    soundManager.playEat();
     blockInteractUntilReleaseRef.current = true;
     if (!IS_MOBILE) placeCooldownRef.current = 0.25;
     return true;
@@ -446,6 +499,106 @@ export function usePlayerMining({
     const hit = shouldCastRay
       ? getVoxelHit(camera.position, rayDir, MAX_MINING_DISTANCE)
       : null;
+
+    const activeItem = inventoryStore.getActiveItem();
+    const isHoldingBow = activeItem?.blockType === ITEM_BOW;
+    const isInteractHit = Boolean(
+      hit &&
+      (hit.blockType === BLOCK_CRAFTING_TABLE || isFurnaceBlock(hit.blockType)),
+    );
+
+    if (!isHoldingBow) {
+      if (wasDrawingBowRef.current || bowState.isPulling) {
+        bowChargeTimeRef.current = 0;
+        wasDrawingBowRef.current = false;
+        bowState.isPulling = false;
+        bowState.pullProgress = 0;
+        bowState.pullStage = 0;
+      }
+      if (camera instanceof THREE.PerspectiveCamera && camera.fov !== 60) {
+        const nextFov = THREE.MathUtils.lerp(
+          camera.fov,
+          60,
+          Math.min(1, dt * 16),
+        );
+        setCameraFov(camera, Math.abs(nextFov - 60) < 0.05 ? 60 : nextFov);
+      }
+    } else if (!isInteractHit) {
+      const drawHeld = IS_MOBILE ? isMiningNow : isBuildingNow;
+
+      if (IS_MOBILE && isBuildingNow) {
+        mobileControls.isBuilding = false;
+      }
+
+      if (drawHeld && inventoryStore.hasItem(ITEM_ARROW)) {
+        bowChargeTimeRef.current = Math.min(1.0, bowChargeTimeRef.current + dt);
+        wasDrawingBowRef.current = true;
+        bowState.isPulling = true;
+        bowState.pullProgress = bowChargeTimeRef.current;
+        bowState.pullStage =
+          bowChargeTimeRef.current >= 0.72
+            ? 3
+            : bowChargeTimeRef.current >= 0.35
+              ? 2
+              : 1;
+      } else if (!drawHeld && wasDrawingBowRef.current) {
+        const t = bowChargeTimeRef.current;
+        const power = Math.min(1, (t * t + t * 2) / 3);
+        const isCritical = t >= 0.95;
+
+        if (t >= 0.1 && inventoryStore.consumeItem(ITEM_ARROW, 1)) {
+          const speed = (0.18 + Math.pow(power, 1.25) * 0.82) * 84;
+          tempBowRight.crossVectors(rayDir, WORLD_UP);
+          if (tempBowRight.lengthSq() < 1e-6) {
+            tempBowRight.set(1, 0, 0);
+          } else {
+            tempBowRight.normalize();
+          }
+          tempBowUp.crossVectors(tempBowRight, rayDir).normalize();
+
+          gameEvents.emit("shoot-arrow", {
+            x:
+              camera.position.x +
+              rayDir.x * 0.18 +
+              tempBowRight.x * 0.08 -
+              tempBowUp.x * 0.05,
+            y:
+              camera.position.y +
+              rayDir.y * 0.18 +
+              tempBowRight.y * 0.08 -
+              tempBowUp.y * 0.05,
+            z:
+              camera.position.z +
+              rayDir.z * 0.18 +
+              tempBowRight.z * 0.08 -
+              tempBowUp.z * 0.05,
+            vx: rayDir.x * speed,
+            vy: rayDir.y * speed,
+            vz: rayDir.z * speed,
+            isCritical,
+          });
+
+          soundManager.playBowShoot(power);
+        }
+
+        bowChargeTimeRef.current = 0;
+        wasDrawingBowRef.current = false;
+        bowState.isPulling = false;
+        bowState.pullProgress = 0;
+        bowState.pullStage = 0;
+      }
+
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const targetFov = bowState.isPulling
+          ? 60 - bowState.pullProgress * 9
+          : 60;
+        const nextFov =
+          Math.abs(camera.fov - targetFov) > 0.05
+            ? THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 14))
+            : targetFov;
+        setCameraFov(camera, nextFov);
+      }
+    }
 
     if (hit) {
       tempVisualTarget.set(
@@ -502,23 +655,58 @@ export function usePlayerMining({
               if (!IS_MOBILE) isBuildingRef.current = false;
               onOpenFurnace?.(getFurnaceKey(hit.x, hit.y, hit.z));
             }
-          } else {
-            const activeItem = inventoryStore.getActiveItem();
-
-            if (activeItem?.blockType === ITEM_BUCKET) {
+          } else if (!isHoldingBow) {
+            if (activeItem?.blockType === ITEM_BREAD) {
+              tryEatBread();
+            } else if (activeItem?.blockType === ITEM_BUCKET) {
               tryScoopWater(rayDir);
+            } else if (
+              activeItem &&
+              getItemDef(activeItem.blockType)?.tool?.category === "hoe" &&
+              (hit.blockType === BLOCK_GRASS || hit.blockType === BLOCK_DIRT) &&
+              !blockInteractUntilReleaseRef.current &&
+              onBlockPlace
+            ) {
+              const aboveHit = getGlobalBlock(hit.x, hit.y + 1, hit.z);
+              if (aboveHit === BLOCK_AIR) {
+                const tilledType = farmStore.isHydrated(hit.x, hit.y, hit.z)
+                  ? BLOCK_FARMLAND_MOIST
+                  : BLOCK_FARMLAND;
+                onBlockPlace(hit.x, hit.y, hit.z, tilledType);
+                farmStore.addFarmland(hit.x, hit.y, hit.z);
+                soundManager.playPlace(BLOCK_DIRT);
+                blockInteractUntilReleaseRef.current = true;
+                if (!IS_MOBILE) placeCooldownRef.current = 0.2;
+              }
+            } else if (
+              activeItem?.blockType === ITEM_WHEAT_SEEDS &&
+              isFarmlandBlock(hit.blockType) &&
+              hit.normal.y === 1 &&
+              !blockInteractUntilReleaseRef.current &&
+              onBlockPlace
+            ) {
+              const aboveHit = getGlobalBlock(hit.x, hit.y + 1, hit.z);
+              if (aboveHit === BLOCK_AIR) {
+                onBlockPlace(hit.x, hit.y + 1, hit.z, BLOCK_WHEAT_0);
+                farmStore.addCrop(hit.x, hit.y + 1, hit.z);
+                inventoryStore.consumeActiveItem();
+                soundManager.playPlace(BLOCK_GRASS);
+                blockInteractUntilReleaseRef.current = true;
+                if (!IS_MOBILE) placeCooldownRef.current = 0.2;
+              }
             } else {
               const placeX = hit.x + hit.normal.x;
               const placeY = hit.y + hit.normal.y;
               const placeZ = hit.z + hit.normal.z;
 
+              const { mapSize, minY, maxY } = getWorldConfig();
               const canPlaceInsideWorld =
                 placeX >= 0 &&
-                placeX < MAP_SIZE &&
+                placeX < mapSize &&
                 placeZ >= 0 &&
-                placeZ < MAP_SIZE &&
-                placeY >= BOTTOM_STONE_Y &&
-                placeY <= MAX_BUILD_Y;
+                placeZ < mapSize &&
+                placeY >= minY &&
+                placeY <= maxY;
 
               if (canPlaceInsideWorld) {
                 if (
@@ -591,6 +779,7 @@ export function usePlayerMining({
                         blockToPlace !== undefined &&
                         inventoryStore.canPlaceTorch() &&
                         !isTorchBlock(hit.blockType) &&
+                        !isPlantBlock(hit.blockType) &&
                         getGlobalBlock(placeX, placeY, placeZ) === 0
                       ) {
                         onBlockPlace(placeX, placeY, placeZ, blockToPlace);
@@ -631,8 +820,10 @@ export function usePlayerMining({
         }
       }
 
-      if (isMiningNow) {
-        if (hit.isUnbreakable) {
+      if (isMiningNow && !(IS_MOBILE && isHoldingBow)) {
+        if (now < mineCooldownUntilRef.current) {
+          mineProgress.current = 0;
+        } else if (hit.isUnbreakable) {
           mineTarget.current = null;
           mineProgress.current = 0;
           particleTimer.current = 0;
@@ -682,6 +873,7 @@ export function usePlayerMining({
             mineProgress.current = 0;
             particleTimer.current = 0;
             mineTarget.current = null;
+            mineCooldownUntilRef.current = now + 140;
           }
         }
       }
@@ -689,16 +881,17 @@ export function usePlayerMining({
       if (outlineMeshRef?.current) {
         outlineMeshRef.current.visible = false;
       }
-      if (isMiningNow) {
+      if (isMiningNow && !(IS_MOBILE && isHoldingBow)) {
         mineTarget.current = null;
         mineProgress.current = 0;
         particleTimer.current = 0;
       }
-      if (isBuildingNow) {
+      if (isBuildingNow && !isHoldingBow) {
         if (shouldCastRay && (IS_MOBILE || placeCooldownRef.current <= 0)) {
-          const activeItem = inventoryStore.getActiveItem();
           if (activeItem?.blockType === ITEM_BUCKET) {
             tryScoopWater(rayDir);
+          } else if (activeItem?.blockType === ITEM_BREAD) {
+            tryEatBread();
           }
         }
         if (IS_MOBILE) {
@@ -707,8 +900,9 @@ export function usePlayerMining({
       }
     }
 
-    if (!isMiningNow && mineProgress.current > 0) {
-      if (now - releaseTimeNow > 500) {
+    if (!isMiningNow) {
+      mineCooldownUntilRef.current = 0;
+      if (mineProgress.current > 0 && now - releaseTimeNow > 500) {
         mineProgress.current = 0;
         mineTarget.current = null;
       }
@@ -720,7 +914,8 @@ export function usePlayerMining({
         mineTarget.current &&
         hit &&
         !hit.isUnbreakable &&
-        !isTorchBlock(hit.blockType)
+        !isTorchBlock(hit.blockType) &&
+        !isPlantBlock(hit.blockType)
       ) {
         crackGroupRef.current.visible = true;
         crackGroupRef.current.position.copy(mineTarget.current);
@@ -730,7 +925,13 @@ export function usePlayerMining({
 
         const checkSolid = (x: number, y: number, z: number) => {
           const b = getGlobalBlock(x, y, z);
-          return b > 0 && !isWaterBlock(b) && !isTorchBlock(b);
+          return (
+            b > 0 &&
+            !isWaterBlock(b) &&
+            !isTorchBlock(b) &&
+            !isPlantBlock(b) &&
+            !isGlassBlock(b)
+          );
         };
 
         const neighbors = [

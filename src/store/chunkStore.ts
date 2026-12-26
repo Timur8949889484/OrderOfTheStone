@@ -3,11 +3,14 @@ import { blockStore } from "./blockStore";
 
 export const chunkDataStore = new Map<string, Uint8Array>();
 
-const LIGHT_PAD = 12;
-const W = CHUNK_SIZE + LIGHT_PAD * 2;
-const D = CHUNK_SIZE + LIGHT_PAD * 2;
-const MIN_Y = -31;
-const MAX_Y = 128;
+const SLICE = CHUNK_SIZE * CHUNK_SIZE;
+let minY = -31;
+let maxY = 128;
+
+export function setChunkStoreBounds(nextMinY: number, nextMaxY: number) {
+  minY = nextMinY;
+  maxY = nextMaxY;
+}
 
 let lastChunkKey = "";
 let lastChunkX = -999999;
@@ -24,7 +27,7 @@ export function getGlobalBlock(
 
   // ПРИОРИТЕТ: Читаем изменения игрока напрямую
   const modified = blockStore.getBlock(wx, wy, wz);
-  if (modified !== undefined) return modified; // 0 = воздух, >0 = установленный блок
+  if (modified !== undefined) return modified;
 
   const chunkX = Math.floor(wx / CHUNK_SIZE);
   const chunkZ = Math.floor(wz / CHUNK_SIZE);
@@ -44,8 +47,8 @@ export function getGlobalBlock(
   const lx = wx - chunkX * CHUNK_SIZE;
   const lz = wz - chunkZ * CHUNK_SIZE;
 
-  if (wy < MIN_Y || wy > MAX_Y) return 0;
+  if (wy < minY || wy > maxY) return 0;
 
-  const idx = lx + LIGHT_PAD + (lz + LIGHT_PAD) * W + (wy - MIN_Y) * W * D;
+  const idx = lx + lz * CHUNK_SIZE + (wy - minY) * SLICE;
   return chunkMap[idx] || 0;
 }

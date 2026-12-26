@@ -11,7 +11,6 @@ import { inventoryStore } from "../../store/inventoryStore";
 import type { WorldItem } from "./types";
 import {
   BLOCK_SIZE,
-  MAP_SIZE,
   BLOCK_AIR,
   BLOCK_WATER,
   BLOCK_WATER_FLOW_1,
@@ -20,8 +19,9 @@ import {
   isTorchBlock,
   isWaterBlock,
   getWaterSurfaceRatio,
+  isPlantBlock,
 } from "../../utils/constants";
-import { BOTTOM_FLOOR_Y } from "../../utils/terrain";
+import { getWorldConfig } from "../../utils/worldConfig";
 import { soundManager } from "../../utils/soundManager";
 
 const HOVER_HEIGHT = 0.35;
@@ -41,13 +41,8 @@ const checkSolid = (wx: number, wy: number, wz: number) => {
   const gy = Math.floor(wy / BLOCK_SIZE) + 1;
   const gz = Math.round(wz / BLOCK_SIZE);
 
-  if (
-    gx < 0 ||
-    gx >= MAP_SIZE ||
-    gz < 0 ||
-    gz >= MAP_SIZE ||
-    gy <= BOTTOM_FLOOR_Y
-  ) {
+  const { mapSize, minY } = getWorldConfig();
+  if (gx < 0 || gx >= mapSize || gz < 0 || gz >= mapSize || gy <= minY - 1) {
     return true;
   }
 
@@ -56,6 +51,7 @@ const checkSolid = (wx: number, wy: number, wz: number) => {
     b !== 0 &&
     !isTorchBlock(b) &&
     !isWaterBlock(b) &&
+    !isPlantBlock(b) &&
     !blockStore.isBlockBroken(gx, gy, gz)
   );
 };
@@ -166,10 +162,11 @@ export function DroppedItem({
   }, [item.blockType, geoVersion]);
   const physics = useRef({ ...item });
   const ageRef = useRef(0);
+  const isDespawningRef = useRef(false);
   const tempVec = useMemo(() => new THREE.Vector3(), []);
 
   useFrame((_, delta) => {
-    if (isPaused) return;
+    if (isPaused || isDespawningRef.current) return;
 
     const mesh = meshRef.current;
     if (!mesh) return;
@@ -179,6 +176,7 @@ export function DroppedItem({
     ageRef.current += dt;
 
     if (ageRef.current >= ITEM_DESPAWN_SECONDS) {
+      isDespawningRef.current = true;
       onDespawn(item.id);
       return;
     }
@@ -210,6 +208,7 @@ export function DroppedItem({
         const dropCount = current.count ?? 1;
         const remaining = inventoryStore.addItem(current.blockType, dropCount);
         if (remaining === 0) {
+          isDespawningRef.current = true;
           soundManager.playPickup();
           onDespawn(item.id);
           return;
@@ -360,7 +359,8 @@ export function DroppedItem({
         }
       }
 
-      if (current.y < -65) {
+      if (current.y < getWorldConfig().voidDespawnY) {
+        isDespawningRef.current = true;
         onDespawn(item.id);
         return;
       }

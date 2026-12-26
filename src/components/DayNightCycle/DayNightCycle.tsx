@@ -146,26 +146,22 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
   const CYCLE_DURATION = DAY_DURATION + NIGHT_DURATION;
   const DAY_RATIO = DAY_DURATION / CYCLE_DURATION;
 
-  const RADIUS = 450;
+  const RADIUS = 680;
 
   const colors = useMemo(
     () => ({
-      // НЕБО (ЗЕНИТ)
       daySkyTop: new THREE.Color("#6ba8e6"),
-      sunsetSkyTop: new THREE.Color("#8496b5"), // Мягкий сине-лиловый переход вместо жесткого фиолетового
-      nightSkyTop: new THREE.Color("#0b1426"), // Чуть более светлая и глубокая ночь
+      sunsetSkyTop: new THREE.Color("#8496b5"),
+      nightSkyTop: new THREE.Color("#0b1426"),
 
-      // ТУМАН (ГОРИЗОНТ)
-      dayFog: new THREE.Color("#a5c6f0"), // Воздушный дневной горизонт
-      sunsetFog: new THREE.Color("#fabd98"), // Нежный пастельный персиковый (без кислотного оранжевого)
-      nightFog: new THREE.Color("#101b33"), // Высветленный ночной туман
+      dayFog: new THREE.Color("#a5c6f0"),
+      sunsetFog: new THREE.Color("#fabd98"),
+      nightFog: new THREE.Color("#101b33"),
 
-      // ОСВЕЩЕНИЕ БЛОКОВ
-      blockDay: new THREE.Color("#ffffff"), // Днем чистые текстуры
-      blockSunset: new THREE.Color("#ffebd6"), // Очень легкий, приятный персиковый оттенок на блоках
-      blockNight: new THREE.Color("#637a9c"), // Высветленная ночь! Теперь можно спокойно играть без факелов
+      blockDay: new THREE.Color("#ffffff"),
+      blockSunset: new THREE.Color("#ffebd6"),
+      blockNight: new THREE.Color("#637a9c"),
 
-      // (Оставили для других объектов, если понадобятся)
       dayHemiSky: new THREE.Color("#fffaf0"),
       sunsetHemiSky: new THREE.Color("#ffc29e"),
       nightHemiSky: new THREE.Color("#1a263d"),
@@ -179,7 +175,7 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
   const starData = useMemo(() => {
     const stars = [];
     const TOTAL_STARS = 150;
-    const STAR_DOME_RADIUS = 480;
+    const STAR_DOME_RADIUS = 720;
 
     for (let i = 0; i < TOTAL_STARS; i++) {
       const theta = pureRandom(i * 15.23 + 42.12) * Math.PI * 2;
@@ -189,7 +185,7 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
       const y = Math.abs(Math.cos(phi)) * STAR_DOME_RADIUS + 15;
       const z = Math.sin(theta) * Math.sin(phi) * STAR_DOME_RADIUS;
 
-      const scale = (pureRandom(i * 33.11 + 84.25) * 0.9 + 0.4) * 2.5;
+      const scale = (pureRandom(i * 33.11 + 84.25) * 0.9 + 0.4) * 3.8;
       stars.push({ x, y, z, scale });
     }
     return stars;
@@ -247,10 +243,7 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
 
     const elevation = Math.sin(angle);
 
-    // ==========================================
-    // ЛОГИКА ГРАДИЕНТНОГО НЕБА И ТУМАНА
-    // ==========================================
-    const SUN_PHASE_1 = -0.3; // Слегка сдвинул, чтобы ночь длилась дольше
+    const SUN_PHASE_1 = -0.3;
     const SUN_PHASE_2 = 0.05;
     const SUN_PHASE_3 = 0.5;
 
@@ -261,16 +254,14 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
     let currentHorizon: number;
 
     if (elevation < SUN_PHASE_1) {
-      // 1. ЧИСТАЯ НОЧЬ
       currentSkyTop.copy(colors.nightSkyTop);
       currentFog.copy(colors.nightFog);
       currentHorizon = NIGHT_HORIZON;
     } else if (elevation >= SUN_PHASE_1 && elevation < SUN_PHASE_2) {
-      // 2. НАЧАЛО ЗАКАТА / РАССВЕТА
       let t = (elevation - SUN_PHASE_1) / (SUN_PHASE_2 - SUN_PHASE_1);
-      t = t * t * (3.0 - 2.0 * t); // Идеально плавная кривая (Smoothstep) вместо жестких прыжков
+      t = t * t * (3.0 - 2.0 * t);
 
-      const intensity = t * 0.75; // Пик на 75%
+      const intensity = t * 0.75;
       currentSkyTop.lerpColors(
         colors.nightSkyTop,
         colors.sunsetSkyTop,
@@ -294,7 +285,6 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
         t,
       );
     } else {
-      // 4. ДЕНЬ
       currentSkyTop.copy(colors.daySkyTop);
       currentFog.copy(colors.dayFog);
       currentHorizon = DAY_HORIZON;
@@ -306,7 +296,6 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
       skyShaderRef.current.uniforms.horizonHeight.value = currentHorizon;
     }
 
-    // === ПЕРЕДАЕМ ДАННЫЕ О НЕБЕ В НАШ ТУМАН ===
     customFogUniforms.fogColor.value.copy(currentFog);
     customFogUniforms.skyTopColor.value.copy(currentSkyTop);
     customFogUniforms.horizonHeight.value = currentHorizon;
@@ -315,9 +304,6 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
       state.scene.background.copy(currentFog);
     }
 
-    // ==========================================
-    // СВЕТ, ЗВЕЗДЫ И СВЕЧЕНИЕ
-    // ==========================================
     let blend = (elevation + 0.2) / 0.4;
     blend = THREE.MathUtils.clamp(blend, 0, 1);
 
@@ -367,40 +353,30 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
       moonLightRef.current.target.updateMatrixWorld();
     }
 
-    // ==========================================
-    // ГЛОБАЛЬНОЕ ОСВЕЩЕНИЕ БЛОКОВ (Мягкое утро и светлая ночь)
-    // ==========================================
     const currentBlockColor = new THREE.Color();
 
     if (elevation < SUN_PHASE_1) {
-      // 1. Ночь (Светло-синяя, всё видно)
       currentBlockColor.copy(colors.blockNight);
     } else if (elevation >= SUN_PHASE_1 && elevation < SUN_PHASE_2) {
-      // 2. Рассвет (Плавный переход от синей ночи к мягкому персиковому утру)
       let t = (elevation - SUN_PHASE_1) / (SUN_PHASE_2 - SUN_PHASE_1);
       t = t * t * (3.0 - 2.0 * t);
-      // ВАЖНО: Здесь мы больше не обрезаем цвет до 75%, блоки получают чистый теплый свет
       currentBlockColor.lerpColors(colors.blockNight, colors.blockSunset, t);
     } else if (elevation >= SUN_PHASE_2 && elevation < SUN_PHASE_3) {
-      // 3. День (Плавный переход от персикового утра к чистому дню)
       let t = (elevation - SUN_PHASE_2) / (SUN_PHASE_3 - SUN_PHASE_2);
       t = t * t * (3.0 - 2.0 * t);
       currentBlockColor.lerpColors(colors.blockSunset, colors.blockDay, t);
     } else {
-      // 4. День (Чистые текстуры)
       currentBlockColor.copy(colors.blockDay);
     }
 
-    // Красим мир!
     customFogUniforms.skyLightColor.value.copy(currentBlockColor);
 
-    // Освещение для будущих мобов/предметов (оставляем базовым)
     if (hemiLightRef.current) {
       hemiLightRef.current.intensity = THREE.MathUtils.lerp(0.1, 1.0, blend);
       hemiLightRef.current.color.copy(currentBlockColor);
       hemiLightRef.current.groundColor.copy(colors.nightHemiGround);
     }
-  }); // <-- Конец useFrame
+  });
 
   return (
     <>
@@ -409,7 +385,7 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
       <directionalLight ref={moonLightRef} color="#90b0e0" intensity={0} />
 
       <mesh ref={skyDomeRef} renderOrder={-1}>
-        <sphereGeometry args={[700, 32, 16]} />
+        <sphereGeometry args={[950, 32, 16]} />
         <shaderMaterial
           ref={skyShaderRef}
           side={THREE.BackSide}
@@ -435,7 +411,6 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
             
             void main() {
               float h = normalize(vLocalPosition).y;
-              // Сдвинули с 0.0 на -0.05, чтобы убрать черную полосу внизу!
               float t = smoothstep(-0.05, horizonHeight, h);
               gl_FragColor = vec4(mix(bottomColor, topColor, t), 1.0);
             }
@@ -468,11 +443,11 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
             rotation={[Math.PI / 2, 0, 0]}
           >
             <mesh>
-              <boxGeometry args={[100, 100, 2]} />
+              <boxGeometry args={[150, 150, 2]} />
               <meshBasicMaterial map={sunTexture} fog={false} />
             </mesh>
             <mesh position={[0, 0, -1.1]}>
-              <planeGeometry args={[275, 275]} />
+              <planeGeometry args={[415, 415]} />
               <meshBasicMaterial
                 ref={sunGlowMatRef}
                 map={sunGlowTexture}
@@ -489,11 +464,11 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
             rotation={[-Math.PI / 2, 0, 0]}
           >
             <mesh>
-              <boxGeometry args={[65, 65, 2]} />
+              <boxGeometry args={[98, 98, 2]} />
               <meshBasicMaterial map={moonTexture} fog={false} />
             </mesh>
             <mesh position={[0, 0, -1.1]}>
-              <planeGeometry args={[185, 185]} />
+              <planeGeometry args={[280, 280]} />
               <meshBasicMaterial
                 ref={moonGlowMatRef}
                 map={moonGlowTexture}

@@ -7,6 +7,8 @@ export type ToolCategory =
   | "hoe"
   | "none";
 
+export type ArmorSlotType = "helmet" | "chestplate" | "leggings" | "boots";
+
 export interface AtlasSlots {
   top: number;
   sideX: number;
@@ -19,6 +21,7 @@ export interface BlockDef {
   id: number;
   solid: boolean;
   transparent: boolean;
+  renderKind?: "cube" | "cross" | "crop" | "pane";
   placeable: boolean;
   breakTime: number;
   preferredTool: ToolCategory;
@@ -38,6 +41,11 @@ export interface ItemDef {
     category: Exclude<ToolCategory, "none">;
     speedMultiplier: number;
     tier: number;
+  };
+  armor?: {
+    slot: ArmorSlotType;
+    defensePercent: number;
+    armorPoints: number;
   };
 }
 
@@ -81,7 +89,21 @@ export const BLOCK_DIAMOND_ORE = 35;
 export const BLOCK_IRON_BLOCK = 36;
 export const BLOCK_GOLD_BLOCK = 37;
 export const BLOCK_DIAMOND_BLOCK = 38;
-
+export const BLOCK_FARMLAND = 39;
+export const BLOCK_FARMLAND_MOIST = 40;
+export const BLOCK_ROSE = 41;
+export const BLOCK_SHORT_GRASS = 42;
+export const BLOCK_TALL_GRASS = 43;
+export const BLOCK_WHEAT_0 = 44;
+export const BLOCK_WHEAT_1 = 45;
+export const BLOCK_WHEAT_2 = 46;
+export const BLOCK_WHEAT_3 = 47;
+export const BLOCK_WHEAT_4 = 48;
+export const BLOCK_WHEAT_5 = 49;
+export const BLOCK_WHEAT_6 = 50;
+export const BLOCK_WHEAT_7 = 51;
+export const BLOCK_GLASS = 52;
+export const BLOCK_GLASS_PANE = 53;
 // --- ID ПРЕДМЕТОВ И ИНСТРУМЕНТОВ ---
 export const ITEM_COAL = 100;
 export const ITEM_STICK = 101;
@@ -118,6 +140,26 @@ export const ITEM_IRON_SWORD = 128;
 export const ITEM_IRON_HOE = 129;
 export const ITEM_BUCKET = 130;
 export const ITEM_WATER_BUCKET = 131;
+
+export const ITEM_IRON_HELMET = 132;
+export const ITEM_IRON_CHESTPLATE = 133;
+export const ITEM_IRON_LEGGINGS = 134;
+export const ITEM_IRON_BOOTS = 135;
+
+export const ITEM_GOLDEN_HELMET = 136;
+export const ITEM_GOLDEN_CHESTPLATE = 137;
+export const ITEM_GOLDEN_LEGGINGS = 138;
+export const ITEM_GOLDEN_BOOTS = 139;
+
+export const ITEM_DIAMOND_HELMET = 140;
+export const ITEM_DIAMOND_CHESTPLATE = 141;
+export const ITEM_DIAMOND_LEGGINGS = 142;
+export const ITEM_DIAMOND_BOOTS = 143;
+export const ITEM_WHEAT_SEEDS = 144;
+export const ITEM_WHEAT = 145;
+export const ITEM_BREAD = 146;
+export const ITEM_BOW = 147;
+export const ITEM_ARROW = 148;
 
 const uniformSlots = (slot: number): AtlasSlots => ({
   top: slot,
@@ -301,6 +343,86 @@ export const BLOCK_REGISTRY: Record<number, BlockDef> = {
     sound: "stone",
     atlasSlots: uniformSlots(27),
   },
+  [BLOCK_FARMLAND]: {
+    id: BLOCK_FARMLAND,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 0.75,
+    preferredTool: "shovel",
+    sound: "dirt",
+    dropId: BLOCK_DIRT,
+    atlasSlots: { top: 28, sideX: 2, sideZ: 2, bottom: 2 },
+  },
+  [BLOCK_FARMLAND_MOIST]: {
+    id: BLOCK_FARMLAND_MOIST,
+    solid: true,
+    transparent: false,
+    placeable: true,
+    breakTime: 0.75,
+    preferredTool: "shovel",
+    sound: "dirt",
+    dropId: BLOCK_DIRT,
+    atlasSlots: { top: 29, sideX: 2, sideZ: 2, bottom: 2 },
+  },
+  [BLOCK_ROSE]: {
+    id: BLOCK_ROSE,
+    solid: false,
+    transparent: true,
+    placeable: true,
+    renderKind: "cross",
+    breakTime: 0,
+    preferredTool: "none",
+    sound: "grass",
+    atlasSlots: uniformSlots(30),
+  },
+  [BLOCK_SHORT_GRASS]: {
+    id: BLOCK_SHORT_GRASS,
+    solid: false,
+    transparent: true,
+    placeable: true,
+    renderKind: "cross",
+    breakTime: 0,
+    preferredTool: "none",
+    sound: "grass",
+    dropId: 0,
+    atlasSlots: uniformSlots(31),
+    tint: [1.32, 1.42, 0.92],
+  },
+  [BLOCK_TALL_GRASS]: {
+    id: BLOCK_TALL_GRASS,
+    solid: false,
+    transparent: true,
+    placeable: true,
+    renderKind: "cross",
+    breakTime: 0,
+    preferredTool: "none",
+    sound: "grass",
+    dropId: 0,
+    atlasSlots: uniformSlots(32),
+    tint: [1.32, 1.42, 0.92],
+  },
+  [BLOCK_GLASS]: {
+    id: BLOCK_GLASS,
+    solid: true,
+    transparent: true,
+    placeable: true,
+    breakTime: 0.45,
+    preferredTool: "none",
+    sound: "stone",
+    atlasSlots: uniformSlots(41),
+  },
+  [BLOCK_GLASS_PANE]: {
+    id: BLOCK_GLASS_PANE,
+    solid: true,
+    transparent: true,
+    placeable: true,
+    renderKind: "pane",
+    breakTime: 0.45,
+    preferredTool: "none",
+    sound: "stone",
+    atlasSlots: uniformSlots(41),
+  },
   [BLOCK_OAK_PLANKS]: {
     id: BLOCK_OAK_PLANKS,
     solid: true,
@@ -398,6 +520,22 @@ for (const [id, frontFace, lit] of FURNACE_VARIANTS) {
   };
 }
 
+for (let stage = 0; stage <= 7; stage++) {
+  const id = BLOCK_WHEAT_0 + stage;
+  BLOCK_REGISTRY[id] = {
+    id,
+    solid: false,
+    transparent: true,
+    placeable: false,
+    renderKind: "crop",
+    breakTime: 0,
+    preferredTool: "none",
+    sound: "grass",
+    dropId: stage === 7 ? ITEM_WHEAT : ITEM_WHEAT_SEEDS,
+    atlasSlots: uniformSlots(33 + stage),
+  };
+}
+
 export const ITEM_REGISTRY: Record<number, ItemDef> = {
   [ITEM_COAL]: { id: ITEM_COAL, maxStack: 64 },
   [ITEM_STICK]: { id: ITEM_STICK, maxStack: 64 },
@@ -478,6 +616,73 @@ export const ITEM_REGISTRY: Record<number, ItemDef> = {
   },
   [ITEM_BUCKET]: { id: ITEM_BUCKET, maxStack: 16 },
   [ITEM_WATER_BUCKET]: { id: ITEM_WATER_BUCKET, maxStack: 1 },
+  [ITEM_IRON_HELMET]: {
+    id: ITEM_IRON_HELMET,
+    maxStack: 1,
+    armor: { slot: "helmet", defensePercent: 8, armorPoints: 2 },
+  },
+  [ITEM_IRON_CHESTPLATE]: {
+    id: ITEM_IRON_CHESTPLATE,
+    maxStack: 1,
+    armor: { slot: "chestplate", defensePercent: 15, armorPoints: 6 },
+  },
+  [ITEM_IRON_LEGGINGS]: {
+    id: ITEM_IRON_LEGGINGS,
+    maxStack: 1,
+    armor: { slot: "leggings", defensePercent: 11, armorPoints: 5 },
+  },
+  [ITEM_IRON_BOOTS]: {
+    id: ITEM_IRON_BOOTS,
+    maxStack: 1,
+    armor: { slot: "boots", defensePercent: 6, armorPoints: 2 },
+  },
+
+  [ITEM_GOLDEN_HELMET]: {
+    id: ITEM_GOLDEN_HELMET,
+    maxStack: 1,
+    armor: { slot: "helmet", defensePercent: 6, armorPoints: 2 },
+  },
+  [ITEM_GOLDEN_CHESTPLATE]: {
+    id: ITEM_GOLDEN_CHESTPLATE,
+    maxStack: 1,
+    armor: { slot: "chestplate", defensePercent: 11, armorPoints: 5 },
+  },
+  [ITEM_GOLDEN_LEGGINGS]: {
+    id: ITEM_GOLDEN_LEGGINGS,
+    maxStack: 1,
+    armor: { slot: "leggings", defensePercent: 8, armorPoints: 3 },
+  },
+  [ITEM_GOLDEN_BOOTS]: {
+    id: ITEM_GOLDEN_BOOTS,
+    maxStack: 1,
+    armor: { slot: "boots", defensePercent: 5, armorPoints: 1 },
+  },
+
+  [ITEM_DIAMOND_HELMET]: {
+    id: ITEM_DIAMOND_HELMET,
+    maxStack: 1,
+    armor: { slot: "helmet", defensePercent: 12, armorPoints: 3 },
+  },
+  [ITEM_DIAMOND_CHESTPLATE]: {
+    id: ITEM_DIAMOND_CHESTPLATE,
+    maxStack: 1,
+    armor: { slot: "chestplate", defensePercent: 22, armorPoints: 8 },
+  },
+  [ITEM_DIAMOND_LEGGINGS]: {
+    id: ITEM_DIAMOND_LEGGINGS,
+    maxStack: 1,
+    armor: { slot: "leggings", defensePercent: 16, armorPoints: 6 },
+  },
+  [ITEM_DIAMOND_BOOTS]: {
+    id: ITEM_DIAMOND_BOOTS,
+    maxStack: 1,
+    armor: { slot: "boots", defensePercent: 10, armorPoints: 3 },
+  },
+  [ITEM_WHEAT_SEEDS]: { id: ITEM_WHEAT_SEEDS, maxStack: 64 },
+  [ITEM_WHEAT]: { id: ITEM_WHEAT, maxStack: 64 },
+  [ITEM_BREAD]: { id: ITEM_BREAD, maxStack: 16 },
+  [ITEM_BOW]: { id: ITEM_BOW, maxStack: 1 },
+  [ITEM_ARROW]: { id: ITEM_ARROW, maxStack: 64 },
   [ITEM_DIAMOND_PICKAXE]: {
     id: ITEM_DIAMOND_PICKAXE,
     maxStack: 1,
@@ -643,4 +848,35 @@ export function getFurnaceLitVariant(blockType: number, lit: boolean): number {
 
 export function getBlockLightLevel(blockType: number): number {
   return BLOCK_REGISTRY[blockType]?.lightLevel ?? 0;
+}
+
+export function isArmorItem(itemId: number): boolean {
+  return Boolean(ITEM_REGISTRY[itemId]?.armor);
+}
+
+export function getArmorDef(itemId: number) {
+  return ITEM_REGISTRY[itemId]?.armor;
+}
+export function isPlantBlock(blockType: number): boolean {
+  return blockType >= BLOCK_ROSE && blockType <= BLOCK_WHEAT_7;
+}
+
+export function isGrassPlantBlock(blockType: number): boolean {
+  return blockType === BLOCK_SHORT_GRASS || blockType === BLOCK_TALL_GRASS;
+}
+
+export function isWheatBlock(blockType: number): boolean {
+  return blockType >= BLOCK_WHEAT_0 && blockType <= BLOCK_WHEAT_7;
+}
+
+export function getWheatStage(blockType: number): number {
+  return isWheatBlock(blockType) ? blockType - BLOCK_WHEAT_0 : -1;
+}
+
+export function isFarmlandBlock(blockType: number): boolean {
+  return blockType === BLOCK_FARMLAND || blockType === BLOCK_FARMLAND_MOIST;
+}
+
+export function isGlassBlock(blockType: number): boolean {
+  return blockType === BLOCK_GLASS || blockType === BLOCK_GLASS_PANE;
 }

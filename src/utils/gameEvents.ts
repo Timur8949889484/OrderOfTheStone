@@ -39,6 +39,15 @@ export interface GameEventMap {
   "gpu-compile": undefined;
   "gpu-compile-complete": undefined;
   "block-icons-updated": undefined;
+  "shoot-arrow": {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    isCritical: boolean;
+  };
 }
 
 type Listener<T> = (payload: T) => void;

@@ -2,7 +2,12 @@ import { useRef, useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { getGlobalBlock } from "../../store/chunkStore";
-import { BLOCK_SIZE, isTorchBlock, isWaterBlock } from "../../utils/constants";
+import {
+  BLOCK_SIZE,
+  isTorchBlock,
+  isWaterBlock,
+  isPlantBlock,
+} from "../../utils/constants";
 
 const dummy = new THREE.Object3D();
 
@@ -98,7 +103,8 @@ export const BlockParticles = ({
         const isSolid =
           blockBelow > 0 &&
           !isTorchBlock(blockBelow) &&
-          !isWaterBlock(blockBelow);
+          !isWaterBlock(blockBelow) &&
+          !isPlantBlock(blockBelow);
 
         if (isSolid) {
           const blockTopY = gridY * BLOCK_SIZE;

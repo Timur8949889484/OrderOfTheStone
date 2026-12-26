@@ -17,6 +17,8 @@ import {
   ITEM_WOODEN_PICKAXE,
   ITEM_WOODEN_SHOVEL,
   ITEM_WOODEN_SWORD,
+  BLOCK_SAND,
+  BLOCK_GLASS,
 } from "./constants";
 
 // Время переплавки одного предмета (10 сек.)
@@ -29,6 +31,7 @@ export const SMELTING_RECIPES: Record<number, number> = {
   [BLOCK_IRON_ORE]: ITEM_IRON_INGOT,
   [BLOCK_GOLD_ORE]: ITEM_GOLD_INGOT,
   [BLOCK_DIAMOND_ORE]: ITEM_DIAMOND,
+  [BLOCK_SAND]: BLOCK_GLASS,
 };
 
 // Таблица топлива: предмет -> длительность горения в секундах

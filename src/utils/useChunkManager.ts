@@ -1,5 +1,17 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { RENDER_DISTANCE } from "./constants";
+import { settingsStore } from "../store/settingsStore";
+
+function countCircleChunks(radius: number): number {
+  const maxRadius = radius + 1;
+  const maxDistSq = maxRadius * maxRadius;
+  let count = 0;
+  for (let dx = -maxRadius; dx <= maxRadius; dx++) {
+    for (let dz = -maxRadius; dz <= maxRadius; dz++) {
+      if (dx * dx + dz * dz <= maxDistSq) count++;
+    }
+  }
+  return count;
+}
 
 export function useChunkManager(
   startChunkX: number,
@@ -43,8 +55,8 @@ export function useChunkManager(
         loadedChunksRef.current.add(`${detail.x},${detail.z}`);
 
         if (stage === "generating") {
-          const radius = RENDER_DISTANCE;
-          const totalTargets = (radius * 2 + 1) * (radius * 2 + 1);
+          const radius = settingsStore.renderDistance;
+          const totalTargets = countCircleChunks(radius);
 
           const pct = Math.floor(
             (loadedChunksRef.current.size / totalTargets) * 90,

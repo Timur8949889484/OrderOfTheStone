@@ -1,5 +1,5 @@
 // src/utils/chunkWorkerManager.ts
-
+import { getActiveWorldSize, type WorldSize } from "./worldConfig";
 const hardwareThreads = navigator.hardwareConcurrency || 4;
 const NUM_WORKERS = Math.max(1, hardwareThreads - 1);
 
@@ -10,6 +10,14 @@ export interface ChunkWorkerResponse {
   type?: string;
   blockTypeMap?: ArrayBuffer;
   geometry?: {
+    pos: ArrayBuffer;
+    norm: ArrayBuffer;
+    uv: ArrayBuffer;
+    col: ArrayBuffer;
+    light?: ArrayBuffer;
+    ind: ArrayBuffer;
+  };
+  cutoutGeometry?: {
     pos: ArrayBuffer;
     norm: ArrayBuffer;
     uv: ArrayBuffer;
@@ -36,6 +44,7 @@ interface QueuedChunkTask {
   chunkZ: number;
   chunkSize: number;
   seed: string | undefined;
+  worldSize: WorldSize;
   modifiedBlocksBuffer: Int32Array;
   requestId: number;
   priority: Priority;
@@ -73,6 +82,7 @@ function dispatchNext() {
       chunkZ: nextTask.chunkZ,
       chunkSize: nextTask.chunkSize,
       seed: nextTask.seed,
+      worldSize: nextTask.worldSize,
       modifiedBlocksBuffer: nextTask.modifiedBlocksBuffer,
       requestId: nextTask.requestId,
     });
@@ -125,6 +135,7 @@ export const requestChunkData = (
   modifiedBlocksBuffer: Int32Array,
   onData: ChunkCallback,
   priority: Priority = "normal",
+  worldSize: WorldSize = getActiveWorldSize(),
 ) => {
   const key = `${chunkX},${chunkZ}`;
   const requestId = ++globalRequestId;
@@ -142,6 +153,7 @@ export const requestChunkData = (
     chunkZ,
     chunkSize,
     seed,
+    worldSize,
     modifiedBlocksBuffer,
     requestId,
     priority,

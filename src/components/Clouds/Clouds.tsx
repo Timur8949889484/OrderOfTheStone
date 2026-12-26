@@ -2,6 +2,7 @@ import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { customFogUniforms } from "../../utils/materials";
+import { getWorldConfig } from "../../utils/worldConfig";
 
 interface CloudsProps {
   isPaused: boolean;
@@ -11,9 +12,12 @@ const VOXEL_XZ = 18;
 const CLOUD_RANGE = 1840;
 const HALF_RANGE = CLOUD_RANGE / 2; // 920
 
-const CLOUD_MIN_HEIGHT = 165;
-const CLOUD_HEIGHT_SPAN = 200;
 const SPEED = 1.3;
+
+const cloudAnimUniforms = {
+  timeOffset: { value: 0 },
+  camXZ: { value: new THREE.Vector2() },
+};
 
 function pureRandom(seed: number): number {
   const x = Math.sin(seed) * 43758.5453123;
@@ -215,28 +219,42 @@ export function Clouds({ isPaused }: CloudsProps) {
     );
   }, []);
 
-  // Проход 1: буфер глубины (убирает внутреннее просвечивание вогнутых стенок)
+  // Проход 1: буфер глубины (непрозрачный проход + polygonOffset, чтобы не мигало на мобильных GPU)
   const depthMaterial = useMemo(() => {
     const mat = new THREE.MeshBasicMaterial({
       colorWrite: false,
       depthWrite: true,
-      transparent: true,
+      transparent: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
       fog: false,
     });
 
     mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCloudOffset = cloudAnimUniforms.timeOffset;
+      shader.uniforms.uCamXZ = cloudAnimUniforms.camXZ;
+
       shader.vertexShader = `
+        uniform float uCloudOffset;
+        uniform vec2 uCamXZ;
         varying vec3 vWorldPos;
         ${shader.vertexShader}
       `.replace(
         `#include <project_vertex>`,
         `
-        #include <project_vertex>
+        vec3 cloudPos = transformed;
         #ifdef USE_INSTANCING
-          vWorldPos = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+          vec4 worldVert = modelMatrix * instanceMatrix * vec4(cloudPos, 1.0);
+          vec2 baseXZ = vec2(instanceMatrix[3].x + uCloudOffset, instanceMatrix[3].z);
+          vec2 wrapped = mod(baseXZ - uCamXZ + 920.0, 1840.0) - 920.0;
+          worldVert.xz += (uCamXZ + wrapped) - vec2(instanceMatrix[3].x, instanceMatrix[3].z);
         #else
-          vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+          vec4 worldVert = modelMatrix * vec4(cloudPos, 1.0);
         #endif
+        vWorldPos = worldVert.xyz;
+        vec4 mvPosition = viewMatrix * worldVert;
+        gl_Position = projectionMatrix * mvPosition;
         `,
       );
 
@@ -253,7 +271,9 @@ export function Clouds({ isPaused }: CloudsProps) {
       );
     };
 
-    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_depth_v1";
+    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_depth_v3";
+
+    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_depth_v2";
     return mat;
   }, []);
 
@@ -269,12 +289,16 @@ export function Clouds({ isPaused }: CloudsProps) {
     });
 
     mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCloudOffset = cloudAnimUniforms.timeOffset;
+      shader.uniforms.uCamXZ = cloudAnimUniforms.camXZ;
       shader.uniforms.customFogColor = customFogUniforms.fogColor;
       shader.uniforms.customSkyTopColor = customFogUniforms.skyTopColor;
       shader.uniforms.customSkyLightColor = customFogUniforms.skyLightColor;
       shader.uniforms.customHorizonHeight = customFogUniforms.horizonHeight;
 
       shader.vertexShader = `
+        uniform float uCloudOffset;
+        uniform vec2 uCamXZ;
         varying vec3 vWorldPos;
         varying vec3 vLocalNormal;
         varying float vLocalY;
@@ -282,13 +306,19 @@ export function Clouds({ isPaused }: CloudsProps) {
       `.replace(
         `#include <project_vertex>`,
         `
-        #include <project_vertex>
+        vec3 cloudPos = transformed;
         #ifdef USE_INSTANCING
-          vWorldPos = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+          vec4 worldVert = modelMatrix * instanceMatrix * vec4(cloudPos, 1.0);
+          vec2 baseXZ = vec2(instanceMatrix[3].x + uCloudOffset, instanceMatrix[3].z);
+          vec2 wrapped = mod(baseXZ - uCamXZ + 920.0, 1840.0) - 920.0;
+          worldVert.xz += (uCamXZ + wrapped) - vec2(instanceMatrix[3].x, instanceMatrix[3].z);
         #else
-          vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+          vec4 worldVert = modelMatrix * vec4(cloudPos, 1.0);
         #endif
-        
+        vWorldPos = worldVert.xyz;
+        vec4 mvPosition = viewMatrix * worldVert;
+        gl_Position = projectionMatrix * mvPosition;
+
         vLocalNormal = normal;
         vLocalY = position.y;
         `,
@@ -337,13 +367,16 @@ export function Clouds({ isPaused }: CloudsProps) {
       );
     };
 
-    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_v1";
+    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_v2";
     return mat;
   }, []);
 
   const cloudsByShape = useMemo(() => {
-    const groups: { initialX: number; initialZ: number; height: number }[][] =
-      Array.from({ length: CLOUD_VARIATIONS.length }, () => []);
+    const groups: {
+      initialX: number;
+      initialZ: number;
+      heightFactor: number;
+    }[][] = Array.from({ length: CLOUD_VARIATIONS.length }, () => []);
 
     const placed: { x: number; z: number; radius: number }[] = [];
     const MIN_GAP = 10;
@@ -372,14 +405,12 @@ export function Clouds({ isPaused }: CloudsProps) {
       }
 
       if (!overlaps) {
-        const height =
-          CLOUD_MIN_HEIGHT +
-          pureRandom(attempt * 67.43 + 5.2) * CLOUD_HEIGHT_SPAN;
+        const heightFactor = pureRandom(attempt * 67.43 + 5.2);
         placed.push({ x, z, radius });
         groups[varIdx].push({
           initialX: x,
           initialZ: z,
-          height,
+          heightFactor,
         });
       }
     }
@@ -390,39 +421,45 @@ export function Clouds({ isPaused }: CloudsProps) {
   const depthRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
   const meshRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
 
+  const matricesInitializedRef = useRef(false);
+
   useFrame((state, delta) => {
     if (!isPaused) timeRef.current += delta;
 
-    const globalOffset = timeRef.current * SPEED;
-    const camX = state.camera.position.x;
-    const camZ = state.camera.position.z;
+    cloudAnimUniforms.timeOffset.value = timeRef.current * SPEED;
+    cloudAnimUniforms.camXZ.value.set(
+      state.camera.position.x,
+      state.camera.position.z,
+    );
 
-    cloudsByShape.forEach((clouds, shapeIdx) => {
-      const depthMesh = depthRefs.current[shapeIdx];
-      const colorMesh = meshRefs.current[shapeIdx];
-      if (!depthMesh || !colorMesh) return;
+    if (!matricesInitializedRef.current) {
+      const cfg = getWorldConfig();
+      let allReady = true;
 
-      clouds.forEach((cloud, i) => {
-        const rawX = cloud.initialX + globalOffset;
+      cloudsByShape.forEach((clouds, shapeIdx) => {
+        const depthMesh = depthRefs.current[shapeIdx];
+        const colorMesh = meshRefs.current[shapeIdx];
+        if (!depthMesh || !colorMesh) {
+          allReady = false;
+          return;
+        }
 
-        let dx = (rawX - camX) % CLOUD_RANGE;
-        if (dx > HALF_RANGE) dx -= CLOUD_RANGE;
-        if (dx < -HALF_RANGE) dx += CLOUD_RANGE;
-        const finalX = camX + dx;
+        clouds.forEach((cloud, i) => {
+          const finalY =
+            cfg.cloudMinHeight + cloud.heightFactor * cfg.cloudHeightSpan;
+          dummyMatrix.setPosition(cloud.initialX, finalY, cloud.initialZ);
+          depthMesh.setMatrixAt(i, dummyMatrix);
+          colorMesh.setMatrixAt(i, dummyMatrix);
+        });
 
-        let dz = (cloud.initialZ - camZ) % CLOUD_RANGE;
-        if (dz > HALF_RANGE) dz -= CLOUD_RANGE;
-        if (dz < -HALF_RANGE) dz += CLOUD_RANGE;
-        const finalZ = camZ + dz;
-
-        dummyMatrix.setPosition(finalX, cloud.height, finalZ);
-        depthMesh.setMatrixAt(i, dummyMatrix);
-        colorMesh.setMatrixAt(i, dummyMatrix);
+        depthMesh.instanceMatrix.needsUpdate = true;
+        colorMesh.instanceMatrix.needsUpdate = true;
       });
 
-      depthMesh.instanceMatrix.needsUpdate = true;
-      colorMesh.instanceMatrix.needsUpdate = true;
-    });
+      if (allReady) {
+        matricesInitializedRef.current = true;
+      }
+    }
   });
 
   return (
@@ -434,7 +471,7 @@ export function Clouds({ isPaused }: CloudsProps) {
             depthRefs.current[shapeIdx] = el;
           }}
           args={[geometries[shapeIdx], depthMaterial, clouds.length]}
-          renderOrder={0}
+          renderOrder={1}
           frustumCulled={false}
         />
       ))}
@@ -445,7 +482,7 @@ export function Clouds({ isPaused }: CloudsProps) {
             meshRefs.current[shapeIdx] = el;
           }}
           args={[geometries[shapeIdx], cloudMaterial, clouds.length]}
-          renderOrder={1}
+          renderOrder={0}
           frustumCulled={false}
         />
       ))}

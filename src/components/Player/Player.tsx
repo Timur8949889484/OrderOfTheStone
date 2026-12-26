@@ -10,8 +10,6 @@ import { useMobileCamera } from "./hooks/useMobileCamera";
 import {
   BLOCK_SIZE,
   IS_MOBILE,
-  FOG_START,
-  FOG_END,
   isWaterBlock,
   getWaterSurfaceRatio,
 } from "../../utils/constants";
@@ -21,6 +19,8 @@ import { usePlayerControls } from "./hooks/usePlayerControls";
 import type { PointerLockControls } from "@react-three/drei";
 import { inventoryStore } from "../../store/inventoryStore";
 import { gameEvents } from "../../utils/gameEvents";
+import { resetBowState } from "../../utils/bowState";
+import { settingsStore } from "../../store/settingsStore";
 
 interface PlayerProps {
   isPaused: boolean;
@@ -125,9 +125,16 @@ export function Player({
   );
 
   useEffect(() => {
+    if (isPaused) {
+      resetBowState(camera);
+    }
+  }, [isPaused, camera]);
+
+  useEffect(() => {
     return () => {
-      customFogUniforms.fogNear.value = FOG_START;
-      customFogUniforms.fogFar.value = FOG_END;
+      customFogUniforms.fogNear.value = settingsStore.getFogStart();
+      customFogUniforms.fogFar.value = settingsStore.getFogEnd();
+      resetBowState(camera);
       if (wasUnderwaterRef.current) {
         wasUnderwaterRef.current = false;
         window.dispatchEvent(
@@ -137,7 +144,7 @@ export function Player({
         );
       }
     };
-  }, []);
+  }, [camera]);
 
   useEffect(() => {
     const onDropActiveEvent = (e: Event) => {
@@ -265,8 +272,8 @@ export function Player({
         scene.background.copy(tempUnderwaterColor);
       }
     } else {
-      customFogUniforms.fogNear.value = FOG_START;
-      customFogUniforms.fogFar.value = FOG_END;
+      customFogUniforms.fogNear.value = settingsStore.getFogStart();
+      customFogUniforms.fogFar.value = settingsStore.getFogEnd();
     }
 
     if (isEyesUnderwater !== wasUnderwaterRef.current) {

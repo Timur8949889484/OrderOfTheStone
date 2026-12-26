@@ -1,12 +1,12 @@
 .health-bar {
   position: absolute;
-  bottom: 120px;
+  bottom: 116px;
   left: 50%;
   transform: translateX(-50%);
   width: 740px;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
   z-index: 1000;
   pointer-events: none;
   user-select: none;
@@ -22,8 +22,8 @@
 
 .health-heart {
   position: relative;
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
 }
 
@@ -35,19 +35,16 @@
   height: 100%;
   object-fit: contain;
   image-rendering: pixelated;
+  image-rendering: crisp-edges;
   pointer-events: none;
 }
 
 .heart-bg {
-  filter: brightness(0.18) saturate(0.2)
-    drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.9))
-    drop-shadow(-1px -1px 0 rgba(0, 0, 0, 0.9));
+  filter: brightness(0.18) saturate(0.2);
   opacity: 0.9;
 }
 
 .heart-fg {
-  filter: drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.7));
-
   &.half {
     clip-path: inset(0 50% 0 0);
   }
@@ -86,13 +83,13 @@
 /* МОБИЛЬНАЯ АДАПТАЦИЯ */
 @media (max-width: 768px), (max-height: 500px) {
   .health-bar {
-    bottom: calc(clamp(44px, 7.2vw, 56px) + 25px);
+    bottom: calc(clamp(44px, 7.2vw, 56px) + 23px);
     width: calc(10 * clamp(44px, 7.2vw, 56px) + 39px);
-    gap: 3px;
+    gap: 2px;
   }
 
   .health-heart {
-    width: 30px;
-    height: 30px;
+    width: clamp(18px, 3vw, 24px);
+    height: clamp(18px, 3vw, 24px);
   }
 }

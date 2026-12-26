@@ -13,18 +13,18 @@ import { useChunkManager } from "./utils/useChunkManager";
 
 import {
   BLOCK_SIZE,
-  MAP_SIZE,
   CHUNK_SIZE,
-  WATER_LEVEL,
   IS_MOBILE,
   isTorchBlock,
   isWaterBlock,
+  isPlantBlock,
 } from "./utils/constants";
 import {
   initTerrainSeed,
   getSurfaceHeight,
-  BOTTOM_STONE_Y,
+  getBottomStoneY,
 } from "./utils/terrain";
+import { getWorldConfig, setActiveWorldSize } from "./utils/worldConfig";
 import { getGlobalBlock } from "./store/chunkStore";
 import { healthStore } from "./store/healthStore";
 import { useHealth } from "./hooks/useHealth";
@@ -34,6 +34,7 @@ import { blockStore } from "./store/blockStore";
 import { InventoryModal } from "./components/UI/Inventory/InventoryModal";
 import { FurnaceModal } from "./components/UI/Furnace/FurnaceModal";
 import { furnaceStore } from "./store/furnaceStore";
+import { farmStore } from "./store/farmStore";
 import "./App.scss";
 
 function App() {
@@ -49,17 +50,23 @@ function App() {
   const { currentWorldIdRef, playerPosRef, timeRef, saveWorldData } =
     useWorldSave(gameState.currentWorld);
 
+  const startCfg = getWorldConfig(gameState.currentWorld?.world_size);
+
   const startChunkX = gameState.currentWorld?.player_pos
     ? Math.floor(
         gameState.currentWorld.player_pos.x / (CHUNK_SIZE * BLOCK_SIZE),
       )
-    : Math.floor((MAP_SIZE * BLOCK_SIZE) / 2 / (CHUNK_SIZE * BLOCK_SIZE));
+    : Math.floor(
+        (startCfg.mapSize * BLOCK_SIZE) / 2 / (CHUNK_SIZE * BLOCK_SIZE),
+      );
 
   const startChunkZ = gameState.currentWorld?.player_pos
     ? Math.floor(
         gameState.currentWorld.player_pos.z / (CHUNK_SIZE * BLOCK_SIZE),
       )
-    : Math.floor((MAP_SIZE * BLOCK_SIZE) / 2 / (CHUNK_SIZE * BLOCK_SIZE));
+    : Math.floor(
+        (startCfg.mapSize * BLOCK_SIZE) / 2 / (CHUNK_SIZE * BLOCK_SIZE),
+      );
 
   const {
     currentChunkX,
@@ -89,14 +96,16 @@ function App() {
   }, [isDead, setIsInventoryOpen, setActiveFurnaceKey]);
 
   const getSafeSpawnPos = () => {
-    const spawnGrid = Math.floor(MAP_SIZE / 2);
+    const cfg = getWorldConfig(gameState.currentWorld?.world_size);
+    const spawnGrid = Math.floor(cfg.mapSize / 2);
     let surfaceY = Math.max(
       getSurfaceHeight(spawnGrid, spawnGrid),
-      WATER_LEVEL,
+      cfg.waterLevel,
     );
     let waterTop = -Infinity;
+    const minStoneY = getBottomStoneY();
 
-    for (let y = 128; y >= BOTTOM_STONE_Y; y--) {
+    for (let y = cfg.maxY; y >= minStoneY; y--) {
       const b = getGlobalBlock(spawnGrid, y, spawnGrid);
       if (b === -1) {
         surfaceY += 0.5;
@@ -106,7 +115,7 @@ function App() {
         if (y > waterTop) waterTop = y;
         continue;
       }
-      if (b !== 0 && !isTorchBlock(b)) {
+      if (b !== 0 && !isTorchBlock(b) && !isPlantBlock(b)) {
         surfaceY = Math.max(y, waterTop);
         break;
       }
@@ -184,19 +193,27 @@ function App() {
             onStartLock={gameState.handleStartLock}
             onComplete={gameState.handleMenuComplete}
             onStartGenerating={(world) => {
-              initTerrainSeed(world.seed);
+              const worldSize = setActiveWorldSize(world.world_size);
+              initTerrainSeed(world.seed, worldSize);
+              const cfg = getWorldConfig(worldSize);
               currentWorldIdRef.current = world.id;
 
-              const spawn = Math.floor((MAP_SIZE * BLOCK_SIZE) / 2);
+              const spawnGrid = Math.floor(cfg.mapSize / 2);
+              const spawn = spawnGrid * BLOCK_SIZE;
+              const spawnY = Math.max(
+                getSurfaceHeight(spawnGrid, spawnGrid) + 2,
+                cfg.waterLevel + 2,
+              );
               playerPosRef.current = world.player_pos
                 ? { ...world.player_pos }
-                : { x: spawn, y: 25 * BLOCK_SIZE, z: spawn };
+                : { x: spawn, y: spawnY * BLOCK_SIZE, z: spawn };
 
               timeRef.current = world.time_of_day || 0;
 
               inventoryStore.init(world.inventory);
               blockStore.init(world.modified_blocks);
               furnaceStore.init();
+              farmStore.init();
               healthStore.init();
 
               gameState.setCurrentWorld(world);
@@ -282,6 +299,7 @@ function App() {
           setIsPaused={gameState.setIsPaused}
           currentWorldId={gameState.currentWorld?.id}
           currentWorldSeed={gameState.currentWorld?.seed}
+          currentWorldSize={gameState.currentWorld?.world_size}
           playerPosRef={playerPosRef}
           handleChunkChange={handleChunkChange}
           isReady={isReady}

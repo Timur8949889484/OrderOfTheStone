@@ -10,16 +10,86 @@ import {
   TORCH_COOLDOWN_MS,
 } from "../../../store/inventoryStore";
 import { getBlockIconUrl } from "../../../utils/materials";
-import { IS_MOBILE, isTorchBlock } from "../../../utils/constants";
+import {
+  IS_MOBILE,
+  isArmorItem,
+  isTorchBlock,
+  type ArmorSlotType,
+} from "../../../utils/constants";
 import "./InventoryModal.scss";
 
 interface InventoryModalProps {
   onClose: () => void;
 }
 
+const ARMOR_SLOT_ORDER: readonly ArmorSlotType[] = [
+  "helmet",
+  "chestplate",
+  "leggings",
+  "boots",
+];
+
+function renderArmorPlaceholder(slotType: ArmorSlotType) {
+  switch (slotType) {
+    case "helmet":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          className="armor-placeholder"
+          shapeRendering="crispEdges"
+        >
+          <rect x="4" y="3" width="8" height="2" fill="#555555" />
+          <rect x="3" y="5" width="10" height="3" fill="#555555" />
+          <rect x="3" y="8" width="2" height="4" fill="#555555" />
+          <rect x="11" y="8" width="2" height="4" fill="#555555" />
+          <rect x="7" y="8" width="2" height="2" fill="#555555" />
+        </svg>
+      );
+    case "chestplate":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          className="armor-placeholder"
+          shapeRendering="crispEdges"
+        >
+          <rect x="2" y="3" width="4" height="4" fill="#555555" />
+          <rect x="10" y="3" width="4" height="4" fill="#555555" />
+          <rect x="4" y="5" width="8" height="8" fill="#555555" />
+          <rect x="6" y="3" width="4" height="2" fill="#8b8b8b" />
+        </svg>
+      );
+    case "leggings":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          className="armor-placeholder"
+          shapeRendering="crispEdges"
+        >
+          <rect x="4" y="3" width="8" height="3" fill="#555555" />
+          <rect x="4" y="6" width="3" height="7" fill="#555555" />
+          <rect x="9" y="6" width="3" height="7" fill="#555555" />
+        </svg>
+      );
+    case "boots":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          className="armor-placeholder"
+          shapeRendering="crispEdges"
+        >
+          <rect x="4" y="5" width="3" height="5" fill="#555555" />
+          <rect x="2" y="10" width="5" height="3" fill="#555555" />
+          <rect x="9" y="5" width="3" height="5" fill="#555555" />
+          <rect x="9" y="10" width="5" height="3" fill="#555555" />
+        </svg>
+      );
+  }
+}
+
 export function InventoryModal({ onClose }: InventoryModalProps) {
   const {
     slots,
+    armorSlots,
     craftSlots,
     ghostCraftSlots,
     craftSize,
@@ -138,6 +208,9 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
         onPointerDown={(e) => {
           e.stopPropagation();
           pointerPosRef.current = { x: e.clientX, y: e.clientY };
+          if (e.shiftKey && slot && isArmorItem(slot.blockType)) {
+            if (inventoryStore.quickEquipArmor(index)) return;
+          }
           const isRight = e.button === 2 || (IS_MOBILE && singleMode);
           inventoryStore.clickSlot(index, isRight);
         }}
@@ -168,7 +241,35 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
       </div>
     );
   };
-
+  const renderArmorSlot = (slotType: ArmorSlotType) => {
+    const equipped = armorSlots[slotType];
+    return (
+      <div
+        key={`armor-${slotType}`}
+        className="inv-slot armor-slot"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          pointerPosRef.current = { x: e.clientX, y: e.clientY };
+          if (e.shiftKey && equipped) {
+            if (inventoryStore.quickUnequipArmor(slotType)) return;
+          }
+          inventoryStore.clickArmorSlot(slotType);
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {equipped ? (
+          <img
+            src={getBlockIconUrl(equipped.blockType)}
+            alt=""
+            className="inv-slot-item"
+            draggable={false}
+          />
+        ) : (
+          renderArmorPlaceholder(slotType)
+        )}
+      </div>
+    );
+  };
   const renderCraftSlot = (index: number) => {
     const slot = craftSlots[index];
     const ghost = !slot ? ghostCraftSlots[index] : null;
@@ -240,7 +341,6 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
       >
         {isBookOpen && (
           <div className="recipe-book-panel" ref={recipePanelRef}>
-            <div className="recipe-book-header">РЕЦЕПТЫ</div>
             <div className="recipe-book-grid">
               {visibleRecipes.map((recipe, idx) => {
                 const canCraft = inventoryStore.canCraftRecipe(recipe);
@@ -276,9 +376,25 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
 
         <div className="inventory-window" ref={windowRef}>
           <div className="inventory-header">
-            <span className="inventory-title">
-              {craftSize === 3 ? "ВЕРСТАК" : "ИНВЕНТАРЬ"}
-            </span>
+            <button
+              type="button"
+              className={`inv-drop-btn ${cursorItem ? "" : "is-hidden"}`}
+              disabled={!cursorItem}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (!cursorItem) return;
+                const dropped = inventoryStore.takeCursorItem();
+                if (dropped) {
+                  window.dispatchEvent(
+                    new CustomEvent("player-drop-specific", {
+                      detail: dropped,
+                    }),
+                  );
+                }
+              }}
+            >
+              Выбросить
+            </button>
 
             <div className="inventory-header-right">
               {IS_MOBILE && (
@@ -290,16 +406,24 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
                   {singleMode ? "По 1" : "Всё"}
                 </button>
               )}
-              {IS_MOBILE && cursorItem && (
-                <div className="inv-held-preview">
-                  <img
-                    src={getBlockIconUrl(cursorItem.blockType)}
-                    alt=""
-                    className="inv-slot-item"
-                    draggable={false}
-                  />
-                  {cursorItem.count > 1 && (
-                    <span className="inv-slot-count">{cursorItem.count}</span>
+              {IS_MOBILE && (
+                <div
+                  className={`inv-held-preview ${cursorItem ? "" : "is-hidden"}`}
+                >
+                  {cursorItem && (
+                    <>
+                      <img
+                        src={getBlockIconUrl(cursorItem.blockType)}
+                        alt=""
+                        className="inv-slot-item"
+                        draggable={false}
+                      />
+                      {cursorItem.count > 1 && (
+                        <span className="inv-slot-count">
+                          {cursorItem.count}
+                        </span>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -310,82 +434,108 @@ export function InventoryModal({ onClose }: InventoryModalProps) {
               >
                 ✕
               </button>
-              {cursorItem && (
-                <button
-                  type="button"
-                  className="inv-drop-btn"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    const dropped = inventoryStore.takeCursorItem();
-                    if (dropped) {
-                      window.dispatchEvent(
-                        new CustomEvent("player-drop-specific", {
-                          detail: dropped,
-                        }),
-                      );
-                    }
-                  }}
-                >
-                  Выбросить
-                </button>
-              )}
             </div>
           </div>
 
           {/* Секция крафта */}
-          <div className="crafting-section">
-            <button
-              type="button"
-              className={`recipe-book-btn ${isBookOpen ? "active" : ""}`}
-              title="Книга рецептов"
-              onClick={() => setIsBookOpen((v) => !v)}
-            >
-              <svg
-                viewBox="0 0 16 16"
-                className="recipe-book-icon"
-                shapeRendering="crispEdges"
-              >
-                <rect x="2" y="2" width="11" height="12" fill="#3a6b2c" />
-                <rect x="3" y="3" width="9" height="10" fill="#52943e" />
-                <rect x="2" y="2" width="2" height="12" fill="#27471d" />
-                <rect x="11" y="4" width="3" height="9" fill="#e6dec8" />
-                <rect x="12" y="5" width="2" height="7" fill="#fff9eb" />
-                <rect x="5" y="5" width="5" height="2" fill="#d9c66c" />
-              </svg>
-            </button>
+          {/* Секция крафта */}
+          <div
+            className={`crafting-section ${
+              craftSize === 2 ? "is-inventory" : "is-table"
+            }`}
+          >
+            {craftSize === 2 && (
+              <div className="armor-slots-grid">
+                {ARMOR_SLOT_ORDER.map((slotType) => renderArmorSlot(slotType))}
+              </div>
+            )}
 
-            <div
-              className="crafting-grid"
-              style={{
-                gridTemplateColumns: `repeat(${craftSize}, var(--inv-slot-size))`,
-              }}
-            >
-              {craftSlots.map((_, idx) => renderCraftSlot(idx))}
-            </div>
+            <div className="crafting-panel">
+              <div className="crafting-row">
+                {craftSize === 3 && (
+                  <button
+                    type="button"
+                    className={`recipe-book-btn ${isBookOpen ? "active" : ""}`}
+                    title="Книга рецептов"
+                    onClick={() => setIsBookOpen((v) => !v)}
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      className="recipe-book-icon"
+                      shapeRendering="crispEdges"
+                    >
+                      <rect x="2" y="2" width="11" height="12" fill="#3a6b2c" />
+                      <rect x="3" y="3" width="9" height="10" fill="#52943e" />
+                      <rect x="2" y="2" width="2" height="12" fill="#27471d" />
+                      <rect x="11" y="4" width="3" height="9" fill="#e6dec8" />
+                      <rect x="12" y="5" width="2" height="7" fill="#fff9eb" />
+                      <rect x="5" y="5" width="5" height="2" fill="#d9c66c" />
+                    </svg>
+                  </button>
+                )}
 
-            <div className="crafting-arrow">➜</div>
+                <div
+                  className="crafting-grid"
+                  style={{
+                    gridTemplateColumns: `repeat(${craftSize}, var(--inv-slot-size))`,
+                  }}
+                >
+                  {craftSlots.map((_, idx) => renderCraftSlot(idx))}
+                </div>
 
-            <div
-              className={`inv-slot craft-result-slot ${craftResult ? "has-result" : ""}`}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                pointerPosRef.current = { x: e.clientX, y: e.clientY };
-                inventoryStore.takeCraftResult(e.shiftKey);
-              }}
-              onContextMenu={(e) => e.preventDefault()}
-            >
-              {craftResult && (
-                <>
-                  <img
-                    src={getBlockIconUrl(craftResult.blockType)}
-                    alt=""
-                    className="inv-slot-item"
-                    draggable={false}
-                  />
-                  {craftResult.count > 1 && (
-                    <span className="inv-slot-count">{craftResult.count}</span>
+                <div className="crafting-arrow">➜</div>
+
+                <div
+                  className={`inv-slot craft-result-slot ${
+                    craftResult ? "has-result" : ""
+                  }`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    pointerPosRef.current = { x: e.clientX, y: e.clientY };
+                    inventoryStore.takeCraftResult(e.shiftKey);
+                  }}
+                  onContextMenu={(e) => e.preventDefault()}
+                >
+                  {craftResult && (
+                    <>
+                      <img
+                        src={getBlockIconUrl(craftResult.blockType)}
+                        alt=""
+                        className="inv-slot-item"
+                        draggable={false}
+                      />
+                      {craftResult.count > 1 && (
+                        <span className="inv-slot-count">
+                          {craftResult.count}
+                        </span>
+                      )}
+                    </>
                   )}
-                </>
+                </div>
+              </div>
+
+              {craftSize === 2 && (
+                <button
+                  type="button"
+                  className={`recipe-book-btn in-inventory ${
+                    isBookOpen ? "active" : ""
+                  }`}
+                  title="Книга рецептов"
+                  onClick={() => setIsBookOpen((v) => !v)}
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    className="recipe-book-icon"
+                    shapeRendering="crispEdges"
+                  >
+                    <rect x="2" y="2" width="11" height="12" fill="#3a6b2c" />
+                    <rect x="3" y="3" width="9" height="10" fill="#52943e" />
+                    <rect x="2" y="2" width="2" height="12" fill="#27471d" />
+                    <rect x="11" y="4" width="3" height="9" fill="#e6dec8" />
+                    <rect x="12" y="5" width="2" height="7" fill="#fff9eb" />
+                    <rect x="5" y="5" width="5" height="2" fill="#d9c66c" />
+                  </svg>
+                </button>
               )}
             </div>
           </div>

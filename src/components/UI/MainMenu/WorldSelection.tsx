@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../../utils/supabase";
-import { MAP_SIZE } from "../../../utils/constants";
+import { BLOCK_SIZE } from "../../../utils/constants";
+import { getSurfaceHeight, initTerrainSeed } from "../../../utils/terrain";
+import {
+  WORLD_SIZE_CONFIGS,
+  getWorldConfig,
+  normalizeWorldSize,
+  type WorldSize,
+} from "../../../utils/worldConfig";
 import type { World } from "./types";
 import type { Session } from "@supabase/supabase-js";
 
@@ -11,6 +18,8 @@ interface WorldSelectionProps {
   onLogout: () => void;
 }
 
+const WORLD_SIZE_OPTIONS: readonly WorldSize[] = ["small", "medium", "large"];
+
 export function WorldSelection({
   session,
   onPlay,
@@ -19,9 +28,9 @@ export function WorldSelection({
   const queryClient = useQueryClient();
   const [selectedWorldId, setSelectedWorldId] = useState<string | null>(null);
 
-  // Состояния для модального окна создания мира
   const [isCreatingModalOpen, setIsCreatingModalOpen] = useState(false);
   const [newWorldName, setNewWorldName] = useState("");
+  const [newWorldSize, setNewWorldSize] = useState<WorldSize>("medium");
   const [createError, setCreateError] = useState<string | null>(null);
 
   const { data: worlds = [], isLoading: isLoadingWorlds } = useQuery({
@@ -38,9 +47,17 @@ export function WorldSelection({
   });
 
   const createWorldMutation = useMutation({
-    mutationFn: async (name: string) => {
+    mutationFn: async ({ name, size }: { name: string; size: WorldSize }) => {
       const seed = Math.floor(Math.random() * 100000000).toString();
-      const center = Math.floor(MAP_SIZE / 2);
+      const cfg = getWorldConfig(size);
+      initTerrainSeed(seed, size);
+
+      const centerGrid = Math.floor(cfg.mapSize / 2);
+      const center = centerGrid * BLOCK_SIZE;
+      const spawnY = Math.max(
+        getSurfaceHeight(centerGrid, centerGrid) + 2,
+        cfg.waterLevel + 2,
+      );
 
       const { data, error } = await supabase
         .from("worlds")
@@ -48,7 +65,8 @@ export function WorldSelection({
           {
             name,
             seed,
-            player_pos: { x: center, y: 25, z: center },
+            world_size: size,
+            player_pos: { x: center, y: spawnY * BLOCK_SIZE, z: center },
             time_of_day: 0,
           },
         ])
@@ -78,15 +96,14 @@ export function WorldSelection({
     },
   });
 
-  // Открытие модального окна создания мира
   const handleOpenCreateModal = () => {
     if (worlds.length >= 3) return;
     setCreateError(null);
     setNewWorldName("");
+    setNewWorldSize("medium");
     setIsCreatingModalOpen(true);
   };
 
-  // Проверка названия и создание
   const handleConfirmCreate = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = newWorldName.trim();
@@ -96,7 +113,6 @@ export function WorldSelection({
       return;
     }
 
-    // Проверка на дубликат названия (без учета регистра)
     const isDuplicate = worlds.some(
       (w) => w.name.toLowerCase() === trimmedName.toLowerCase(),
     );
@@ -107,7 +123,7 @@ export function WorldSelection({
     }
 
     setCreateError(null);
-    createWorldMutation.mutate(trimmedName);
+    createWorldMutation.mutate({ name: trimmedName, size: newWorldSize });
   };
 
   const handleDeleteWorld = (e: React.MouseEvent, id: string, name: string) => {
@@ -132,9 +148,8 @@ export function WorldSelection({
       <h1 className="title">ВЫБОР МИРА</h1>
 
       {isCreatingModalOpen ? (
-        /* Майнкрафт-форма для ввода названия мира */
         <form className="auth-form" onSubmit={handleConfirmCreate}>
-          <div className="subtitle" style={{ marginBottom: "1rem" }}>
+          <div className="subtitle" style={{ marginBottom: "0.5rem" }}>
             НОВЫЙ МИР
           </div>
 
@@ -151,9 +166,27 @@ export function WorldSelection({
             }}
           />
 
+          <div className="world-size-block">
+            <div className="world-size-label">ТИП МИРА</div>
+            <div className="world-size-selector">
+              {WORLD_SIZE_OPTIONS.map((sizeKey) => (
+                <button
+                  key={sizeKey}
+                  type="button"
+                  className={`mc-button secondary world-size-btn ${
+                    newWorldSize === sizeKey ? "active" : ""
+                  }`}
+                  onClick={() => setNewWorldSize(sizeKey)}
+                >
+                  {WORLD_SIZE_CONFIGS[sizeKey].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {createError && <p className="error-text">{createError}</p>}
 
-          <div className="world-actions" style={{ marginTop: "15px" }}>
+          <div className="world-actions" style={{ marginTop: "10px" }}>
             <button
               type="submit"
               className="mc-button"
@@ -174,7 +207,6 @@ export function WorldSelection({
           </div>
         </form>
       ) : (
-        /* Обычный список миров */
         <>
           <div className="world-list">
             {isLoadingWorlds ? (
@@ -182,25 +214,33 @@ export function WorldSelection({
             ) : worlds.length === 0 ? (
               <p>У вас еще нет миров.</p>
             ) : (
-              worlds.map((world) => (
-                <div
-                  key={world.id}
-                  className={`world-item ${selectedWorldId === world.id ? "selected" : ""}`}
-                  onClick={() => setSelectedWorldId(world.id)}
-                >
-                  <div>
-                    <div className="world-name">{world.name}</div>
-                    <div className="world-seed">Seed: {world.seed}</div>
-                  </div>
-                  <button
-                    className="delete-btn"
-                    onClick={(e) => handleDeleteWorld(e, world.id, world.name)}
-                    title="Удалить мир"
+              worlds.map((world) => {
+                const sizeCfg =
+                  WORLD_SIZE_CONFIGS[normalizeWorldSize(world.world_size)];
+                return (
+                  <div
+                    key={world.id}
+                    className={`world-item ${selectedWorldId === world.id ? "selected" : ""}`}
+                    onClick={() => setSelectedWorldId(world.id)}
                   >
-                    ✖
-                  </button>
-                </div>
-              ))
+                    <div>
+                      <div className="world-name">{world.name}</div>
+                      <div className="world-seed">
+                        Seed: {world.seed} • {sizeCfg.label}
+                      </div>
+                    </div>
+                    <button
+                      className="delete-btn"
+                      onClick={(e) =>
+                        handleDeleteWorld(e, world.id, world.name)
+                      }
+                      title="Удалить мир"
+                    >
+                      ✖
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
 

@@ -16,7 +16,6 @@ import { FpsCounter } from "./FpsCounter";
 import { ParticleManager } from "./ParticleManager";
 import {
   BLOCK_SIZE,
-  MAP_SIZE,
   CHUNK_SIZE,
   IS_MOBILE,
   BLOCK_TORCH,
@@ -26,6 +25,7 @@ import {
   BLOCK_TORCH_NORTH,
   isFurnaceBlock,
   isTorchBlock,
+  isPlantBlock,
   canHarvestBlock,
 } from "../../utils/constants";
 import { getGlobalBlock } from "../../store/chunkStore";
@@ -36,8 +36,13 @@ import { updateWaterAnimation } from "../../utils/materials";
 import { waterFlow } from "../../utils/waterFlow";
 import { gameEvents } from "../../utils/gameEvents";
 import { HeldItem } from "../Player/HeldItem";
-
+import { farmStore } from "../../store/farmStore";
 import { inventoryStore } from "../../store/inventoryStore";
+import { FallingBlockManager } from "./FallingBlockManager";
+import { ArrowManager } from "../Items/ArrowManager";
+import { getWorldConfig, type WorldSize } from "../../utils/worldConfig";
+import { blockStore } from "../../store/blockStore";
+import { MobManager } from "../Mobs/MobManager";
 
 export function GpuCompiler() {
   const { gl, scene, camera } = useThree();
@@ -80,6 +85,7 @@ interface GameSceneProps {
   setIsPaused: (paused: boolean) => void;
   currentWorldId?: string;
   currentWorldSeed?: string;
+  currentWorldSize?: WorldSize;
   playerPosRef: MutableRefObject<{ x: number; y: number; z: number }>;
   handleChunkChange: (chunkX: number, chunkZ: number) => void;
   isReady?: boolean;
@@ -110,7 +116,9 @@ function WaterAnimator({
     const dt = Math.min(delta, 0.1);
     if (isGenerating) {
       furnaceStore.tick(dt);
+      farmStore.tick(dt);
     }
+
     waterTimeRef.current += dt;
     updateWaterAnimation(waterTimeRef.current);
 
@@ -124,6 +132,7 @@ function WaterAnimator({
 
   return null;
 }
+
 const ATTACHED_TORCH_OFFSETS: readonly [
   dx: number,
   dy: number,
@@ -136,6 +145,7 @@ const ATTACHED_TORCH_OFFSETS: readonly [
   [0, 0, 1, BLOCK_TORCH_SOUTH],
   [0, 0, -1, BLOCK_TORCH_NORTH],
 ];
+
 export const GameScene = ({
   isPaused,
   isInventoryOpen = false,
@@ -153,12 +163,15 @@ export const GameScene = ({
   setIsPaused,
   currentWorldId,
   currentWorldSeed,
+  currentWorldSize,
   playerPosRef,
   handleChunkChange,
   onOpenInventory,
   onOpenFurnace,
   setIsPointerLocked,
 }: GameSceneProps) => {
+  const worldCfg = getWorldConfig(currentWorldSize);
+
   const handleMiningHit = useCallback(
     (
       x: number,
@@ -197,15 +210,34 @@ export const GameScene = ({
 
   const handleBlockBreakWithParticles = useCallback(
     (x: number, y: number, z: number, blockType: number = 2) => {
+      const bx = Math.round(x);
+      const by = Math.round(y);
+      const bz = Math.round(z);
+      if (blockStore.isBlockBroken(bx, by, bz)) return;
+
       soundManager.playBreak(blockType);
       if (!isTorchBlock(blockType)) {
         gameEvents.emit("spawn-break-particles", { x, y, z, blockType });
       }
-      gameEvents.emit("spawn-break-particles", { x, y, z, blockType });
       onBlockBreak(x, y, z);
-      const bx = Math.round(x);
-      const by = Math.round(y);
-      const bz = Math.round(z);
+      farmStore.removeBlock(bx, by, bz);
+
+      if (isFurnaceBlock(blockType)) {
+        const contents = furnaceStore.removeFurnace(x, y, z);
+        for (const item of contents) {
+          gameEvents.emit("drop-item", {
+            blockType: item.blockType,
+            count: item.count,
+            pickupDelay: 0.3,
+            x: bx * BLOCK_SIZE,
+            y: (by - 0.5) * BLOCK_SIZE,
+            z: bz * BLOCK_SIZE,
+            vx: (Math.random() - 0.5) * 2.5,
+            vy: 3.5 + Math.random() * 1.5,
+            vz: (Math.random() - 0.5) * 2.5,
+          });
+        }
+      }
 
       for (const [dx, dy, dz, expectedTorch] of ATTACHED_TORCH_OFFSETS) {
         const tx = bx + dx;
@@ -222,29 +254,27 @@ export const GameScene = ({
           });
         }
       }
-      if (isFurnaceBlock(blockType)) {
-        const contents = furnaceStore.removeFurnace(x, y, z);
-        for (const item of contents) {
-          gameEvents.emit("drop-item", {
-            blockType: item.blockType,
-            count: item.count,
-            pickupDelay: 0.3,
-            x: Math.round(x) * BLOCK_SIZE,
-            y: (Math.round(y) - 0.5) * BLOCK_SIZE,
-            z: Math.round(z) * BLOCK_SIZE,
-            vx: (Math.random() - 0.5) * 2.5,
-            vy: 3.5 + Math.random() * 1.5,
-            vz: (Math.random() - 0.5) * 2.5,
-          });
-        }
+
+      const aboveBlock = getGlobalBlock(bx, by + 1, bz);
+      if (isPlantBlock(aboveBlock)) {
+        onBlockBreak(bx, by + 1, bz);
+        farmStore.removeBlock(bx, by + 1, bz);
+        soundManager.playBreak(aboveBlock);
+        gameEvents.emit("block-broken", {
+          x: bx,
+          y: by + 1,
+          z: bz,
+          blockType: aboveBlock,
+        });
       }
+
       if (
         canHarvestBlock(inventoryStore.getActiveItem()?.blockType, blockType)
       ) {
         gameEvents.emit("block-broken", {
-          x: Math.round(x),
-          y: Math.round(y),
-          z: Math.round(z),
+          x: bx,
+          y: by,
+          z: bz,
           blockType,
         });
       }
@@ -254,11 +284,11 @@ export const GameScene = ({
 
   return (
     <Canvas
-      camera={{ fov: 60, near: 0.1, far: 1000 }}
-      dpr={IS_MOBILE ? 1 : [1, 1.5]}
+      camera={{ fov: 60, near: 0.1, far: 1400 }}
+      dpr={IS_MOBILE ? [1, 2] : [1, 1.25]}
       gl={{
         powerPreference: "high-performance",
-        antialias: false,
+        antialias: true,
         stencil: false,
         depth: true,
       }}
@@ -268,7 +298,7 @@ export const GameScene = ({
       <GpuCompiler />
       <FpsCounter fpsTextRef={fpsTextRef} />
       <DayNightCycle
-        mapSize={MAP_SIZE}
+        mapSize={worldCfg.mapSize}
         isPaused={isPaused || !isGameStarted}
         timeRef={timeRef}
       />
@@ -282,12 +312,27 @@ export const GameScene = ({
         playerChunkX={currentChunkX}
         playerChunkZ={currentChunkZ}
         seed={currentWorldSeed}
+        worldSize={currentWorldSize}
         isGenerating={isGenerating}
       />
 
       <Clouds isPaused={isPaused || !isGameStarted} />
 
       <ParticleManager />
+      <FallingBlockManager
+        isPaused={isPaused || !isGameStarted}
+        isGenerating={isGenerating}
+      />
+      <ArrowManager
+        isPaused={isPaused || !isGameStarted}
+        isGenerating={isGenerating}
+        playerPosRef={playerPosRef}
+      />
+      <MobManager
+        isPaused={isPaused || !isGameStarted}
+        isGenerating={isGenerating}
+        playerPosRef={playerPosRef}
+      />
       <ItemDropManager
         isPaused={isPaused || !isGameStarted}
         playerPosRef={playerPosRef}
@@ -296,7 +341,7 @@ export const GameScene = ({
         isPaused={isPaused || isInventoryOpen || !isGameStarted}
         controlsRef={controlsRef}
         setShowFPS={setShowFPS}
-        mapSize={MAP_SIZE}
+        mapSize={worldCfg.mapSize}
         chunkSize={CHUNK_SIZE}
         onChunkChange={handleChunkChange}
         worldId={currentWorldId}

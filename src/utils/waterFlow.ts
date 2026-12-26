@@ -1,5 +1,4 @@
 import {
-  MAP_SIZE,
   BLOCK_AIR,
   BLOCK_WATER,
   BLOCK_WATER_FLOW_1,
@@ -8,11 +7,10 @@ import {
   isWaterBlock,
   isTorchBlock,
 } from "./constants";
-import { BOTTOM_STONE_Y } from "./terrain";
+import { getWorldConfig } from "./worldConfig";
 import { getGlobalBlock } from "../store/chunkStore";
 import { blockStore } from "../store/blockStore";
 
-const MAX_BUILD_Y = 128;
 const MAX_UPDATES_PER_TICK = 96;
 
 const HORIZONTAL_DIRS = [
@@ -27,13 +25,14 @@ class WaterFlowManager {
   private queuedKeys = new Set<string>();
 
   private enqueue(x: number, y: number, z: number) {
+    const { mapSize, minY, maxY } = getWorldConfig();
     if (
       x < 0 ||
-      x >= MAP_SIZE ||
+      x >= mapSize ||
       z < 0 ||
-      z >= MAP_SIZE ||
-      y < BOTTOM_STONE_Y ||
-      y > MAX_BUILD_Y
+      z >= mapSize ||
+      y < minY ||
+      y > maxY
     ) {
       return;
     }
@@ -73,6 +72,7 @@ class WaterFlowManager {
   public tick(allowSpread = true) {
     if (this.queue.length === 0) return;
 
+    const { mapSize, minY, maxY } = getWorldConfig();
     const batchSize = Math.min(this.queue.length, MAX_UPDATES_PER_TICK);
     const currentBatch = this.queue.splice(0, batchSize);
     for (const pos of currentBatch) {
@@ -87,9 +87,9 @@ class WaterFlowManager {
       const curr = getGlobalBlock(x, y, z);
       if (curr === -1) continue;
 
-      const above = y < MAX_BUILD_Y ? getGlobalBlock(x, y + 1, z) : BLOCK_AIR;
-      const below = y > BOTTOM_STONE_Y ? getGlobalBlock(x, y - 1, z) : -1;
-      if (above === -1 || (y > BOTTOM_STONE_Y && below === -1)) continue;
+      const above = y < maxY ? getGlobalBlock(x, y + 1, z) : BLOCK_AIR;
+      const below = y > minY ? getGlobalBlock(x, y - 1, z) : -1;
+      if (above === -1 || (y > minY && below === -1)) continue;
 
       let desired: number;
 
@@ -103,7 +103,7 @@ class WaterFlowManager {
         for (const [dx, dz] of HORIZONTAL_DIRS) {
           const nx = x + dx;
           const nz = z + dz;
-          if (nx < 0 || nx >= MAP_SIZE || nz < 0 || nz >= MAP_SIZE) continue;
+          if (nx < 0 || nx >= mapSize || nz < 0 || nz >= mapSize) continue;
 
           const nb = getGlobalBlock(nx, y, nz);
           if (nb === -1) {
@@ -118,8 +118,7 @@ class WaterFlowManager {
 
           const nbSpread = this.getSpreadLevel(nb);
           if (nbSpread > 0) {
-            const nbBelow =
-              y > BOTTOM_STONE_Y ? getGlobalBlock(nx, y - 1, nz) : 1;
+            const nbBelow = y > minY ? getGlobalBlock(nx, y - 1, nz) : 1;
             if (nbBelow === BLOCK_AIR || isWaterBlock(nbBelow)) {
               continue;
             }
@@ -133,7 +132,7 @@ class WaterFlowManager {
         if (unloadedNeighbor) continue;
 
         const belowSupportsSource =
-          y === BOTTOM_STONE_Y ||
+          y === minY ||
           below === BLOCK_WATER ||
           (below > 0 && !isWaterBlock(below) && !isTorchBlock(below));
 
@@ -142,7 +141,6 @@ class WaterFlowManager {
         } else if (isWaterBlock(above)) {
           desired = BLOCK_WATER_FALL;
         } else {
-          // Плавный шаг +1 (без перескоков и торчащих кубиков)
           const newLevel = minNeighbor + 1;
           desired = newLevel <= 7 ? BLOCK_WATER + newLevel : BLOCK_AIR;
         }
@@ -168,7 +166,7 @@ class WaterFlowManager {
       const effectiveBlock = desired;
       if (isWaterBlock(effectiveBlock)) {
         if (
-          y > BOTTOM_STONE_Y &&
+          y > minY &&
           (below === BLOCK_AIR ||
             (below >= BLOCK_WATER_FLOW_1 && below <= BLOCK_WATER_FLOW_7))
         ) {
@@ -183,7 +181,7 @@ class WaterFlowManager {
           for (const [dx, dz] of HORIZONTAL_DIRS) {
             const nx = x + dx;
             const nz = z + dz;
-            if (nx < 0 || nx >= MAP_SIZE || nz < 0 || nz >= MAP_SIZE) continue;
+            if (nx < 0 || nx >= mapSize || nz < 0 || nz >= mapSize) continue;
             const nb = getGlobalBlock(nx, y, nz);
             if (
               nb === BLOCK_AIR ||

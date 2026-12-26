@@ -3,9 +3,9 @@ import {
   inventoryStore,
   type InventorySlot,
   type GhostCraftCell,
+  type ArmorSlots,
   HOTBAR_SIZE,
 } from "../store/inventoryStore";
-import { IS_MOBILE } from "../utils/constants";
 
 export function useInventory() {
   const [slots, setSlots] = useState<(InventorySlot | null)[]>(
@@ -30,12 +30,16 @@ export function useInventory() {
   const [torchCooldownEnd, setTorchCooldownEnd] = useState<number>(
     inventoryStore.torchCooldownEnd,
   );
+  const [armorSlots, setArmorSlots] = useState<ArmorSlots>(() => ({
+    ...inventoryStore.armorSlots,
+  }));
 
   useEffect(() => {
     const handleUpdate = () => {
       setSlots([...inventoryStore.slots]);
+      setArmorSlots({ ...inventoryStore.armorSlots });
       setCraftSlots([...inventoryStore.craftSlots]);
-      setGhostCraftSlots([...inventoryStore.ghostCraftSlots]); // <-- добавить
+      setGhostCraftSlots([...inventoryStore.ghostCraftSlots]);
       setCraftSize(inventoryStore.craftSize);
       setCraftResult(inventoryStore.getCraftResult());
       setCursorItem(
@@ -46,36 +50,14 @@ export function useInventory() {
     };
 
     const unsubscribe = inventoryStore.subscribe(handleUpdate);
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (document.pointerLockElement === null && !IS_MOBILE) return;
-      const num = parseInt(e.key);
-      if (num >= 1 && num <= 9) {
-        inventoryStore.setActiveSlot(num - 1);
-      }
-    };
-
-    const handleWheel = (e: WheelEvent) => {
-      if (document.pointerLockElement !== null) {
-        let newIndex = inventoryStore.activeSlotIndex + Math.sign(e.deltaY);
-        if (newIndex < 0) newIndex = HOTBAR_SIZE - 1;
-        if (newIndex >= HOTBAR_SIZE) newIndex = 0;
-        inventoryStore.setActiveSlot(newIndex);
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("wheel", handleWheel, { passive: true });
-
     return () => {
       unsubscribe();
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("wheel", handleWheel);
     };
   }, []);
 
   return {
     slots,
+    armorSlots,
     hotbarSlots: slots.slice(0, HOTBAR_SIZE),
     craftSlots,
     ghostCraftSlots, // <-- добавить

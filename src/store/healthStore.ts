@@ -1,3 +1,5 @@
+import { inventoryStore } from "./inventoryStore";
+
 export const MAX_HEALTH = 20;
 export const REGEN_INTERVAL_MS = 4000;
 export const REGEN_DELAY_AFTER_DAMAGE_MS = 4000;
@@ -25,7 +27,9 @@ class HealthStore {
   takeDamage(amount: number): boolean {
     if (this.isDead || amount <= 0) return false;
 
-    const dmg = Math.max(1, Math.round(amount));
+    const defensePercent = inventoryStore.getArmorDefensePercent();
+    const reducedAmount = amount * (1 - defensePercent / 100);
+    const dmg = Math.max(1, Math.round(reducedAmount));
     const now = performance.now();
 
     this.hp = Math.max(0, this.hp - dmg);

@@ -5,6 +5,7 @@ import { mobileControls } from "../../utils/mobileControls";
 import { Hotbar } from "./Hotbar/Hotbar";
 import { HealthBar } from "./HealthBar/HealthBar";
 import { useHealth } from "../../hooks/useHealth";
+import { ArmorBar } from "./ArmorBar/ArmorBar";
 
 interface GameOverlayProps {
   showFPS: boolean;
@@ -174,6 +175,7 @@ export const GameOverlay = ({
 
       {isGameStarted && !isMenuVisible && !isInventoryOpen && !isDead && (
         <>
+          <ArmorBar />
           <HealthBar />
           <Hotbar onOpenInventory={onOpenInventory} />
         </>

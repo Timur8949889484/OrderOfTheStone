@@ -405,6 +405,63 @@ class SoundManager {
     this.playGrain(true, 0.005, 0.09, "bandpass", 780 * p, 2.2, 0.32, 320 * p);
     this.playGrain(false, 0, 0.045, "bandpass", 1900 * p, 2.0, 0.22, 950 * p);
   }
+
+  public playEat() {
+    const p = this.jitter(1, 0.12);
+    this.playGrain(false, 0, 0.055, "bandpass", 1450 * p, 1.4, 0.24, 900 * p);
+    this.playGrain(true, 0.01, 0.06, "lowpass", 520 * p, 1.0, 0.22);
+    this.playGrain(
+      false,
+      0.09,
+      0.05,
+      "bandpass",
+      1750 * p,
+      1.5,
+      0.22,
+      1050 * p,
+    );
+    this.playGrain(true, 0.1, 0.055, "lowpass", 480 * p, 1.0, 0.2);
+    this.playGrain(false, 0.18, 0.06, "bandpass", 1550 * p, 1.3, 0.2, 850 * p);
+  }
+
+  public playBowShoot(power: number) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const pitch = 0.85 + Math.random() * 0.15 + power * 0.18;
+
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(190 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(82 * pitch, now + 0.12);
+
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.18, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.13);
+
+    osc.connect(oscGain);
+    oscGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
+
+    this.playGrain(
+      false,
+      0.005,
+      0.11,
+      "bandpass",
+      1500 * pitch,
+      1.6,
+      0.14 + power * 0.08,
+      700 * pitch,
+    );
+  }
+
+  public playArrowHit() {
+    const p = this.jitter(1, 0.12);
+    this.playGrain(true, 0, 0.055, "bandpass", 440 * p, 3.2, 0.24, 180 * p);
+    this.playGrain(false, 0, 0.032, "bandpass", 1850 * p, 2.4, 0.18, 900 * p);
+  }
 }
 
 export const soundManager = new SoundManager();

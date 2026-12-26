@@ -1,10 +1,18 @@
-import { getBlockDropId, getMaxStackSize } from "../registry/gameRegistry";
+import {
+  ITEM_ARROW,
+  ITEM_BOW,
+  getArmorDef,
+  getBlockDropId,
+  getMaxStackSize,
+  type ArmorSlotType,
+} from "../registry/gameRegistry";
 import {
   findCraftingRecipe,
   getRecipeGridPattern,
   getRecipeRequirements,
   type CraftingRecipe,
 } from "../utils/craftingRecipes";
+import { IS_MOBILE } from "../utils/constants";
 export const MAX_STACK = 64;
 export const HOTBAR_SIZE = 9;
 export const BACKPACK_SIZE = 27;
@@ -15,7 +23,14 @@ export interface InventorySlot {
   blockType: number;
   count: number;
 }
+export type ArmorSlots = Record<ArmorSlotType, InventorySlot | null>;
 
+const createEmptyArmorSlots = (): ArmorSlots => ({
+  helmet: null,
+  chestplate: null,
+  leggings: null,
+  boots: null,
+});
 export interface GhostCraftCell {
   blockType: number;
   missing: boolean;
@@ -26,6 +41,7 @@ type InventoryListener = () => void;
 class InventoryStore {
   public slots: (InventorySlot | null)[] =
     Array(TOTAL_INVENTORY_SIZE).fill(null);
+  public armorSlots: ArmorSlots = createEmptyArmorSlots();
   public craftSize: 2 | 3 = 2;
   public craftSlots: (InventorySlot | null)[] = Array(4).fill(null);
   public ghostCraftSlots: (GhostCraftCell | null)[] = Array(4).fill(null);
@@ -34,10 +50,40 @@ class InventoryStore {
   public torchCooldownEnd: number = 0;
   public version = 0;
   private listeners = new Set<InventoryListener>();
+  private inputAttached = false;
 
+  constructor() {
+    this.attachHotbarInput();
+  }
+
+  private attachHotbarInput() {
+    if (typeof window === "undefined" || this.inputAttached) return;
+    this.inputAttached = true;
+
+    window.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (document.pointerLockElement === null && !IS_MOBILE) return;
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= 9) {
+        this.setActiveSlot(num - 1);
+      }
+    });
+
+    window.addEventListener(
+      "wheel",
+      (e: WheelEvent) => {
+        if (document.pointerLockElement === null || e.deltaY === 0) return;
+        let newIndex = this.activeSlotIndex + Math.sign(e.deltaY);
+        if (newIndex < 0) newIndex = HOTBAR_SIZE - 1;
+        if (newIndex >= HOTBAR_SIZE) newIndex = 0;
+        this.setActiveSlot(newIndex);
+      },
+      { passive: true },
+    );
+  }
   init(savedSlots?: (InventorySlot | null)[]) {
     this.slots = Array(TOTAL_INVENTORY_SIZE).fill(null);
     this.ghostCraftSlots = Array(4).fill(null);
+    this.armorSlots = createEmptyArmorSlots();
 
     if (savedSlots && Array.isArray(savedSlots)) {
       const limit = Math.min(savedSlots.length, TOTAL_INVENTORY_SIZE);
@@ -45,6 +91,11 @@ class InventoryStore {
         const slot = savedSlots[i];
         this.slots[i] = slot ? { ...slot } : null;
       }
+    }
+
+    if (!savedSlots || !savedSlots.some(Boolean)) {
+      this.slots[0] = { blockType: ITEM_BOW, count: 1 };
+      this.slots[1] = { blockType: ITEM_ARROW, count: 64 };
     }
 
     this.craftSize = 2;
@@ -341,7 +392,73 @@ class InventoryStore {
     this.ghostCraftSlots = Array(this.craftSize * this.craftSize).fill(null);
     this.interactWithSlotArray(this.craftSlots, index, isRightClick);
   }
+  clickArmorSlot(slotType: ArmorSlotType) {
+    const current = this.armorSlots[slotType];
+    const cursor = this.cursorItem;
 
+    if (!cursor && !current) return;
+
+    if (cursor) {
+      const armorDef = getArmorDef(cursor.blockType);
+      if (!armorDef || armorDef.slot !== slotType) return;
+    }
+
+    this.armorSlots[slotType] = cursor
+      ? { blockType: cursor.blockType, count: 1 }
+      : null;
+    this.cursorItem = current ? { ...current } : null;
+    this.version++;
+    this.notify();
+  }
+
+  quickEquipArmor(invIndex: number): boolean {
+    const slot = this.slots[invIndex];
+    if (!slot) return false;
+
+    const armorDef = getArmorDef(slot.blockType);
+    if (!armorDef) return false;
+
+    const prevEquipped = this.armorSlots[armorDef.slot];
+    this.armorSlots[armorDef.slot] = { blockType: slot.blockType, count: 1 };
+    this.slots[invIndex] = prevEquipped ? { ...prevEquipped } : null;
+    this.version++;
+    this.notify();
+    return true;
+  }
+
+  quickUnequipArmor(slotType: ArmorSlotType): boolean {
+    const equipped = this.armorSlots[slotType];
+    if (!equipped) return false;
+
+    const leftover = this.addItem(equipped.blockType, equipped.count);
+    if (leftover === 0) {
+      this.armorSlots[slotType] = null;
+      this.version++;
+      this.notify();
+      return true;
+    }
+    return false;
+  }
+
+  getTotalArmorPoints(): number {
+    let total = 0;
+    for (const slot of Object.values(this.armorSlots)) {
+      if (slot) {
+        total += getArmorDef(slot.blockType)?.armorPoints ?? 0;
+      }
+    }
+    return total;
+  }
+
+  getArmorDefensePercent(): number {
+    let total = 0;
+    for (const slot of Object.values(this.armorSlots)) {
+      if (slot) {
+        total += getArmorDef(slot.blockType)?.defensePercent ?? 0;
+      }
+    }
+    return Math.min(80, total);
+  }
   returnCursorItem() {
     if (!this.cursorItem) return;
     const leftover = this.addItem(
@@ -385,6 +502,37 @@ class InventoryStore {
       }
       this.notify();
       return true;
+    }
+    return false;
+  }
+
+  hasItem(itemId: number): boolean {
+    for (let i = 0; i < TOTAL_INVENTORY_SIZE; i++) {
+      const s = this.slots[i];
+      if (s && s.blockType === itemId && s.count > 0) return true;
+    }
+    return false;
+  }
+
+  consumeItem(itemId: number, amount: number = 1): boolean {
+    let remaining = amount;
+    for (let i = 0; i < TOTAL_INVENTORY_SIZE; i++) {
+      const s = this.slots[i];
+      if (!s || s.blockType !== itemId) continue;
+
+      const take = Math.min(remaining, s.count);
+      s.count -= take;
+      remaining -= take;
+      if (s.count <= 0) {
+        this.slots[i] = null;
+      }
+      if (remaining <= 0) break;
+    }
+
+    if (remaining < amount) {
+      this.version++;
+      this.notify();
+      return remaining === 0;
     }
     return false;
   }

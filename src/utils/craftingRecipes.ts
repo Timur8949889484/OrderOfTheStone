@@ -40,6 +40,22 @@ import {
   BLOCK_GOLD_BLOCK,
   BLOCK_DIAMOND_BLOCK,
   ITEM_BUCKET,
+  ITEM_IRON_HELMET,
+  ITEM_IRON_CHESTPLATE,
+  ITEM_IRON_LEGGINGS,
+  ITEM_IRON_BOOTS,
+  ITEM_GOLDEN_HELMET,
+  ITEM_GOLDEN_CHESTPLATE,
+  ITEM_GOLDEN_LEGGINGS,
+  ITEM_GOLDEN_BOOTS,
+  ITEM_DIAMOND_HELMET,
+  ITEM_DIAMOND_CHESTPLATE,
+  ITEM_DIAMOND_LEGGINGS,
+  ITEM_DIAMOND_BOOTS,
+  ITEM_WHEAT,
+  ITEM_BREAD,
+  BLOCK_GLASS,
+  BLOCK_GLASS_PANE,
 } from "./constants";
 
 export interface CraftingResult {
@@ -108,7 +124,42 @@ function createToolSet(
     },
   ];
 }
-
+function createArmorSet(
+  materialId: number,
+  armor: {
+    helmet: number;
+    chestplate: number;
+    leggings: number;
+    boots: number;
+  },
+): CraftingRecipe[] {
+  return [
+    {
+      kind: "shaped",
+      pattern: ["MMM", "M M"],
+      key: { M: materialId },
+      result: { itemId: armor.helmet, count: 1 },
+    },
+    {
+      kind: "shaped",
+      pattern: ["M M", "MMM", "MMM"],
+      key: { M: materialId },
+      result: { itemId: armor.chestplate, count: 1 },
+    },
+    {
+      kind: "shaped",
+      pattern: ["MMM", "M M", "M M"],
+      key: { M: materialId },
+      result: { itemId: armor.leggings, count: 1 },
+    },
+    {
+      kind: "shaped",
+      pattern: ["M M", "M M"],
+      key: { M: materialId },
+      result: { itemId: armor.boots, count: 1 },
+    },
+  ];
+}
 function createCompressionRecipes(
   itemId: number,
   blockId: number,
@@ -165,6 +216,18 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     key: { I: ITEM_IRON_INGOT },
     result: { itemId: ITEM_BUCKET, count: 1 },
   },
+  {
+    kind: "shaped",
+    pattern: ["WWW"],
+    key: { W: ITEM_WHEAT },
+    result: { itemId: ITEM_BREAD, count: 1 },
+  },
+  {
+    kind: "shaped",
+    pattern: ["GGG", "GGG"],
+    key: { G: BLOCK_GLASS },
+    result: { itemId: BLOCK_GLASS_PANE, count: 16 },
+  },
 
   ...createToolSet(BLOCK_OAK_PLANKS, {
     pickaxe: ITEM_WOODEN_PICKAXE,
@@ -204,6 +267,24 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   ...createCompressionRecipes(ITEM_IRON_INGOT, BLOCK_IRON_BLOCK),
   ...createCompressionRecipes(ITEM_GOLD_INGOT, BLOCK_GOLD_BLOCK),
   ...createCompressionRecipes(ITEM_DIAMOND, BLOCK_DIAMOND_BLOCK),
+  ...createArmorSet(ITEM_IRON_INGOT, {
+    helmet: ITEM_IRON_HELMET,
+    chestplate: ITEM_IRON_CHESTPLATE,
+    leggings: ITEM_IRON_LEGGINGS,
+    boots: ITEM_IRON_BOOTS,
+  }),
+  ...createArmorSet(ITEM_GOLD_INGOT, {
+    helmet: ITEM_GOLDEN_HELMET,
+    chestplate: ITEM_GOLDEN_CHESTPLATE,
+    leggings: ITEM_GOLDEN_LEGGINGS,
+    boots: ITEM_GOLDEN_BOOTS,
+  }),
+  ...createArmorSet(ITEM_DIAMOND, {
+    helmet: ITEM_DIAMOND_HELMET,
+    chestplate: ITEM_DIAMOND_CHESTPLATE,
+    leggings: ITEM_DIAMOND_LEGGINGS,
+    boots: ITEM_DIAMOND_BOOTS,
+  }),
 ];
 
 function matchShapeless(

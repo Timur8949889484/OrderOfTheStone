@@ -9,13 +9,22 @@ import {
   BLOCK_OAK_LEAVES,
   BLOCK_COAL_ORE,
   BLOCK_IRON_ORE,
-  STONE_DEPTH,
-  WATER_LEVEL,
   BLOCK_GOLD_ORE,
   BLOCK_DIAMOND_ORE,
+  BLOCK_ROSE,
+  BLOCK_SHORT_GRASS,
+  BLOCK_TALL_GRASS,
 } from "./constants";
+import {
+  getActiveWorldSize,
+  getWorldConfig,
+  setActiveWorldSize,
+  type WorldSize,
+} from "./worldConfig";
 
 let currentWorldSeed = "default_seed";
+let currentWorldSize: WorldSize = "medium";
+let seedHash = 0;
 let isTerrainInitialized = false;
 let noise2D = createNoise2D();
 let riverNoiseA = createNoise2D();
@@ -43,12 +52,25 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-export function initTerrainSeed(seed: string) {
-  if (isTerrainInitialized && seed === currentWorldSeed) return;
+export function initTerrainSeed(seed: string, worldSize?: WorldSize) {
+  const nextSize = setActiveWorldSize(worldSize ?? getActiveWorldSize());
+  if (
+    isTerrainInitialized &&
+    seed === currentWorldSeed &&
+    nextSize === currentWorldSize
+  ) {
+    return;
+  }
 
   currentWorldSeed = seed;
+  currentWorldSize = nextSize;
   isTerrainInitialized = true;
-
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  seedHash = h >>> 0;
   const prng = alea(seed);
   noise2D = createNoise2D(prng);
   riverNoiseA = createNoise2D(alea(`${seed}_river_a`));
@@ -63,22 +85,27 @@ export function initTerrainSeed(seed: string) {
 
   heightCache.clear();
   lakeCache.clear();
-  burrowCache.clear(); // <-- добавить
-  yggCache.clear(); // <-- добавить
+  burrowCache.clear();
+  yggCache.clear();
 }
 
 function getBaseLandHeight(worldX: number, worldZ: number): number {
+  const cfg = getWorldConfig();
+  const sx = worldX / cfg.landScaleXZ;
+  const sz = worldZ / cfg.landScaleXZ;
   const scale = 0.01;
-  const rawNoise = noise2D(worldX * scale, worldZ * scale);
+  const rawNoise = noise2D(sx * scale, sz * scale);
   const normalizedNoise = (rawNoise + 1) / 2;
   const shapedNoise = Math.pow(normalizedNoise, 2.5);
-  return shapedNoise * 19 + 5.0;
+  return (shapedNoise * 19 + 5.0) * cfg.landHeightScale;
 }
 
 function getLakeInCell(cellX: number, cellZ: number): LakeData | null {
   const key = `${cellX}_${cellZ}`;
   if (lakeCache.has(key)) return lakeCache.get(key)!;
 
+  const cfg = getWorldConfig();
+  const cellSize = Math.round(LAKE_CELL_SIZE * cfg.landScaleXZ);
   const prng = alea(`${currentWorldSeed}_lake_${cellX}_${cellZ}`);
 
   if (prng() > 0.65) {
@@ -86,25 +113,21 @@ function getLakeInCell(cellX: number, cellZ: number): LakeData | null {
     return null;
   }
 
-  const margin = 45;
-  const cx =
-    cellX * LAKE_CELL_SIZE +
-    margin +
-    Math.floor(prng() * (LAKE_CELL_SIZE - margin * 2));
-  const cz =
-    cellZ * LAKE_CELL_SIZE +
-    margin +
-    Math.floor(prng() * (LAKE_CELL_SIZE - margin * 2));
+  const margin = Math.round(45 * cfg.landScaleXZ);
+  const span = Math.max(10, cellSize - margin * 2);
+  const cx = cellX * cellSize + margin + Math.floor(prng() * span);
+  const cz = cellZ * cellSize + margin + Math.floor(prng() * span);
 
-  if (getBaseLandHeight(cx, cz) > 12.0) {
+  if (getBaseLandHeight(cx, cz) > 12.0 * cfg.landHeightScale) {
     lakeCache.set(key, null);
     return null;
   }
 
   const isLarge = prng() > 0.55;
-  const radius = isLarge ? 50 + prng() * 22 : 30 + prng() * 12;
-  // На 3–4+ блока глубже: средние ~8.5–10 блоков, крупные ~10.5–13 блоков
-  const depth = isLarge ? 10.5 + prng() * 2.5 : 8.5 + prng() * 1.5;
+  const radius =
+    (isLarge ? 50 + prng() * 22 : 30 + prng() * 12) * cfg.landScaleXZ;
+  const depth =
+    (isLarge ? 10.5 + prng() * 2.5 : 8.5 + prng() * 1.5) * cfg.landHeightScale;
 
   const data: LakeData = { cx, cz, radius, depth };
   lakeCache.set(key, data);
@@ -112,46 +135,53 @@ function getLakeInCell(cellX: number, cellZ: number): LakeData | null {
 }
 
 export function getSurfaceHeight(worldX: number, worldZ: number): number {
+  if (heightCache.size > 40000) {
+    heightCache.clear();
+  }
   const cacheKey = `${Math.floor(worldX)}_${Math.floor(worldZ)}`;
   if (heightCache.has(cacheKey)) return heightCache.get(cacheKey)!;
+
+  const cfg = getWorldConfig();
+  const sx = worldX / cfg.landScaleXZ;
+  const sz = worldZ / cfg.landScaleXZ;
+  const hs = cfg.landHeightScale;
 
   const baseLand = getBaseLandHeight(worldX, worldZ);
   let h = baseLand;
 
   const bottomRipple =
-    waterDetailNoise(worldX * 0.08 + 5100, worldZ * 0.08 - 5100) * 0.45;
+    waterDetailNoise(sx * 0.08 + 5100, sz * 0.08 - 5100) * 0.45 * hs;
 
-  // 1. ШИРОКИЕ РЕКИ (резкий спуск у берега в 1–2 блока и широкое глубокое дно ~8–9 блоков)
-  const riverLandFade = 1 - smoothstep(11.5, 16.5, baseLand);
+  // 1. ШИРОКИЕ РЕКИ
+  const riverLandFade = 1 - smoothstep(11.5 * hs, 16.5 * hs, baseLand);
   if (riverLandFade > 0) {
-    const wx1 = worldX + waterDetailNoise(worldX * 0.01, worldZ * 0.01) * 18;
-    const wz1 =
-      worldZ + waterDetailNoise(worldX * 0.01 + 300, worldZ * 0.01 - 300) * 18;
+    const wx1 = sx + waterDetailNoise(sx * 0.01, sz * 0.01) * 18;
+    const wz1 = sz + waterDetailNoise(sx * 0.01 + 300, sz * 0.01 - 300) * 18;
     const r1 = Math.abs(riverNoiseA(wx1 * 0.0014, wz1 * 0.0014));
     const w1 =
-      0.064 +
-      (waterDetailNoise(worldX * 0.004 + 700, worldZ * 0.004) + 1) * 0.016;
+      0.064 + (waterDetailNoise(sx * 0.004 + 700, sz * 0.004) + 1) * 0.016;
     const valley1 = w1 * 2.2;
 
     if (r1 < valley1) {
       const bankT = (1 - smoothstep(w1, valley1, r1)) * riverLandFade;
-      h = Math.min(h, baseLand - (baseLand - 4.7) * bankT);
+      h = Math.min(h, baseLand - (baseLand - (cfg.waterLevel + 0.5)) * bankT);
 
       if (r1 < w1) {
         const edgeFrac = (w1 - r1) / w1;
-        // Быстрый уход в глубину в пределах первых нескольких блоков от берега
         const channelT = Math.min(1, edgeFrac * 3.8);
-        const riverTarget = 3.8 - channelT * 8.2 + bottomRipple * channelT;
+        const riverTarget =
+          cfg.waterLevel - 0.2 - channelT * 8.2 * hs + bottomRipple * channelT;
         h = Math.min(h, baseLand - (baseLand - riverTarget) * riverLandFade);
       }
     }
   }
 
-  // 2. ОЗЁРА (резкий ступенчатый спуск 1–2 блока шириной и широкое глубокое дно)
-  const lakeHillFade = 1 - smoothstep(11.5, 16.5, baseLand);
+  // 2. ОЗЁРА
+  const lakeHillFade = 1 - smoothstep(11.5 * hs, 16.5 * hs, baseLand);
   if (lakeHillFade > 0) {
-    const cellX = Math.floor(worldX / LAKE_CELL_SIZE);
-    const cellZ = Math.floor(worldZ / LAKE_CELL_SIZE);
+    const cellSize = Math.round(LAKE_CELL_SIZE * cfg.landScaleXZ);
+    const cellX = Math.floor(worldX / cellSize);
+    const cellZ = Math.floor(worldZ / cellSize);
 
     for (let cx = cellX - 1; cx <= cellX + 1; cx++) {
       for (let cz = cellZ - 1; cz <= cellZ + 1; cz++) {
@@ -165,22 +195,28 @@ export function getSurfaceHeight(worldX: number, worldZ: number): number {
 
         const dist = Math.sqrt(dx * dx + dz * dz);
         const shapeWarp =
-          1 +
-          waterDetailNoise(worldX * 0.02 + 1200, worldZ * 0.02 - 1200) * 0.22;
+          1 + waterDetailNoise(sx * 0.02 + 1200, sz * 0.02 - 1200) * 0.22;
         const effectiveRadius = lake.radius * shapeWarp;
         const normDist = dist / effectiveRadius;
 
         if (normDist < 1.35) {
-          const valleyBlend = smoothstep(1.35, 0.96, normDist) * lakeHillFade;
-          h = Math.min(h, baseLand - (baseLand - 4.6) * valleyBlend);
+          const valleyBlend = smoothstep(1.35, 0.95, normDist) * lakeHillFade;
+          h = Math.min(
+            h,
+            baseLand - (baseLand - (cfg.waterLevel + 0.5)) * valleyBlend,
+          );
 
           if (normDist < 0.95) {
-            // Расстояние в реальных блоках от уреза воды внутрь озера
             const edgeDist = (0.95 - normDist) * effectiveRadius;
-            // С 1-го блока глубже, ступеньки по ~1–2 блока до полной глубины
-            const drop = Math.min(lake.depth, 1.0 + edgeDist * 1.15);
+            const drop = Math.min(
+              lake.depth,
+              (edgeDist / cfg.landScaleXZ) * 1.15 * hs,
+            );
             const lakeTarget =
-              3.9 - drop + bottomRipple * Math.min(1, edgeDist / 4);
+              cfg.waterLevel +
+              0.2 -
+              drop +
+              bottomRipple * Math.min(1, edgeDist / (4 * cfg.landScaleXZ));
             h = Math.min(h, baseLand - (baseLand - lakeTarget) * lakeHillFade);
           }
         }
@@ -188,11 +224,13 @@ export function getSurfaceHeight(worldX: number, worldZ: number): number {
     }
   }
 
-  const height = Math.max(BOTTOM_STONE_Y + 4, Math.floor(h));
+  const bottomStoneY = getBottomStoneY();
+  const height = Math.max(bottomStoneY + 4, Math.floor(h));
 
   heightCache.set(cacheKey, height);
   return height;
 }
+
 export function getDirtDepth(worldX: number, worldZ: number): number {
   const dirtNoise = noise2D(worldX * 0.05 + 500, worldZ * 0.05 + 500);
   return dirtNoise > 0 ? 3 : 2;
@@ -202,8 +240,9 @@ export function getDirtDepth(worldX: number, worldZ: number): number {
 // БИОМЫ (Макро-шум)
 // ==========================================
 export function getBiome(worldX: number, worldZ: number) {
+  const cfg = getWorldConfig();
   const BIOME_SIZE_CHUNKS = 15;
-  const scale = 1 / (BIOME_SIZE_CHUNKS * 10);
+  const scale = 1 / (BIOME_SIZE_CHUNKS * 10 * cfg.landScaleXZ);
 
   const bNoise = noise2D(worldX * scale + 1000, worldZ * scale + 1000);
 
@@ -213,16 +252,34 @@ export function getBiome(worldX: number, worldZ: number) {
   return "forest_large";
 }
 
-export const BOTTOM_STONE_Y = 2 - 3 - STONE_DEPTH;
-export const BOTTOM_FLOOR_Y = BOTTOM_STONE_Y - 1; // -32: уровень невидимого дна
+export function getBottomStoneY(): number {
+  return getWorldConfig().minY;
+}
+
+export function getBottomFloorY(): number {
+  return getWorldConfig().minY - 1;
+}
+
+export function getMaxWorldY(): number {
+  return getWorldConfig().maxY;
+}
+
+export function getWaterLevel(): number {
+  return getWorldConfig().waterLevel;
+}
 
 export function isSandSurface(
   worldX: number,
   worldZ: number,
   surfaceY: number,
 ): boolean {
-  if (surfaceY !== WATER_LEVEL) return false;
-  const sNoise = noise2D(worldX * 0.045 - 700, worldZ * 0.045 + 700);
+  const cfg = getWorldConfig();
+  const maxBeachY =
+    cfg.landHeightScale > 1 ? cfg.waterLevel + 1 : cfg.waterLevel;
+  if (surfaceY < cfg.waterLevel - 1 || surfaceY > maxBeachY) return false;
+  const sx = worldX / cfg.landScaleXZ;
+  const sz = worldZ / cfg.landScaleXZ;
+  const sNoise = noise2D(sx * 0.045 - 700, sz * 0.045 + 700);
   return sNoise > -0.65;
 }
 
@@ -232,32 +289,30 @@ export function isCaveAt(
   wz: number,
   surfaceY: number,
 ): boolean {
-  // Самый нижний слой камня (-31) и поверхность (surfaceY - 2 .. surfaceY) 3D-шумом не режем,
-  // чтобы не было плоских трещин на траве — входы теперь делают отдельные норы
-  if (wy <= BOTTOM_STONE_Y || wy >= surfaceY - 2) return false;
-  if (surfaceY < WATER_LEVEL && wy >= surfaceY - 3) return false;
+  const cfg = getWorldConfig();
+  const bottomStoneY = cfg.minY;
 
-  // Большие полые залы и гроты
+  if (wy <= bottomStoneY || wy >= surfaceY - 2) return false;
+  if (surfaceY < cfg.waterLevel && wy >= surfaceY - 3) return false;
+
+  const sx = wx / cfg.landScaleXZ;
+  const sy = wy / cfg.landHeightScale;
+  const sz = wz / cfg.landScaleXZ;
+
   if (wy <= surfaceY - 4) {
-    const cavern = cavernNoise(wx * 0.019, wy * 0.028, wz * 0.019);
+    const cavern = cavernNoise(sx * 0.019, sy * 0.028, sz * 0.019);
     if (cavern > 0.53) return true;
   }
 
-  // Редкие, но широкие соединительные проходы между залами
-  // Редкие, но широкие соединительные проходы между залами
-  const n1 = caveNoiseA(wx * 0.025, wy * 0.036, wz * 0.025);
+  const n1 = caveNoiseA(sx * 0.025, sy * 0.036, sz * 0.025);
   const n1Sq = n1 * n1;
   if (n1Sq >= 0.017) return false;
 
-  const n2 = caveNoiseB(wx * 0.025, wy * 0.036, wz * 0.025);
+  const n2 = caveNoiseB(sx * 0.025, sy * 0.036, sz * 0.025);
   return n1Sq + n2 * n2 < 0.017;
-  const tunnel = n1 * n1 + n2 * n2;
-
-  return tunnel < 0.017;
 }
 
 export function getStoneOrOre(wx: number, wy: number, wz: number): number {
-  // ТЕСТОВЫЙ РЕЖИМ: частый спавн всех руд на любой глубине камня
   const diamond = diamondNoise(
     wx * 0.14 + 900,
     wy * 0.14 - 400,
@@ -304,7 +359,6 @@ function getBurrowInCell(cellX: number, cellZ: number): BurrowData | null {
 
   const prng = alea(`${currentWorldSeed}_burrow_${cellX}_${cellZ}`);
 
-  // Примерно в 55% ячеек 56x56 появляется вход-нора
   if (prng() > 0.55) {
     burrowCache.set(key, null);
     return null;
@@ -314,7 +368,7 @@ function getBurrowInCell(cellX: number, cellZ: number): BurrowData | null {
   const sz = cellZ * BURROW_CELL_SIZE + Math.floor(prng() * BURROW_CELL_SIZE);
   const sy = getSurfaceHeight(sx, sz);
 
-  if (sy <= WATER_LEVEL || isSandSurface(sx, sz, sy)) {
+  if (sy <= getWorldConfig().waterLevel || isSandSurface(sx, sz, sy)) {
     burrowCache.set(key, null);
     return null;
   }
@@ -323,7 +377,6 @@ function getBurrowInCell(cellX: number, cellZ: number): BurrowData | null {
   let dirX = Math.cos(angle);
   let dirZ = Math.sin(angle);
 
-  // Стараемся направить нору в сторону возвышения, чтобы она врезалась в склон, а не в воздух
   const hAhead = getSurfaceHeight(
     Math.round(sx + dirX * 5),
     Math.round(sz + dirZ * 5),
@@ -363,6 +416,7 @@ export function getBurrowYRange(
 ): { minY: number; maxY: number } | null {
   const cellX = Math.floor(wx / BURROW_CELL_SIZE);
   const cellZ = Math.floor(wz / BURROW_CELL_SIZE);
+  const bottomStoneY = getBottomStoneY();
 
   let minY = Infinity;
   let maxY = -Infinity;
@@ -381,7 +435,6 @@ export function getBurrowYRange(
 
       const perp = Math.abs(relX * -b.dirZ + relZ * b.dirX);
       const tNorm = Math.max(0, Math.min(1, proj / BURROW_LENGTH));
-      // Вход ~2.4 блока радиусом, к глубине расширяется в пещеру до ~3.6
       const radius = 2.4 + tNorm * 1.2;
 
       if (perp > radius) continue;
@@ -390,7 +443,10 @@ export function getBurrowYRange(
       const archH = radius * 0.85 * Math.sqrt(Math.max(0, 1 - nx * nx));
       const centerY = b.sy + 0.5 - Math.max(0, proj) * BURROW_SLOPE;
 
-      const floorY = Math.round(centerY - archH * 0.75);
+      const floorY = Math.max(
+        bottomStoneY + 1,
+        Math.round(centerY - archH * 0.75),
+      );
       const ceilY = Math.round(centerY + archH);
 
       if (floorY < minY) minY = floorY;
@@ -416,6 +472,7 @@ export function isNearBurrowEntrance(wx: number, wz: number): boolean {
   }
   return false;
 }
+
 export function getBlockType(x: number, y: number, z: number): number {
   const surfaceY = getSurfaceHeight(x, z);
   const dirtDepth = getDirtDepth(x, z);
@@ -423,7 +480,7 @@ export function getBlockType(x: number, y: number, z: number): number {
 
   if (y === surfaceY) return BLOCK_GRASS;
   if (y < surfaceY && y >= dirtBottomY) return BLOCK_DIRT;
-  if (y < dirtBottomY && y >= BOTTOM_STONE_Y) return BLOCK_STONE;
+  if (y < dirtBottomY && y >= getBottomStoneY()) return BLOCK_STONE;
 
   return BLOCK_AIR;
 }
@@ -454,7 +511,6 @@ function getYggdrasilsInCell(
   if (biome === "forest_medium") count = 2;
   if (biome === "forest_large") count = 3;
 
-  // ИСПРАВЛЕНИЕ: Явно указали тип массива { x: number; z: number }[]
   const positions: { x: number; z: number }[] = [];
   for (let i = 0; i < count; i++) {
     const offsetX = i === 0 ? 0 : Math.floor((prng() - 0.5) * 35);
@@ -729,7 +785,7 @@ export function buildTree(
   setBlock: SetBlockFn,
 ) {
   if (
-    ry - 1 < WATER_LEVEL ||
+    ry - 1 < getWorldConfig().waterLevel ||
     isSandSurface(rx, rz, ry - 1) ||
     isNearBurrowEntrance(rx, rz)
   ) {
@@ -789,7 +845,7 @@ function drawYggdrasil(
   rx: number,
   ry: number,
   rz: number,
-  prng: () => number, // ИСПРАВЛЕНИЕ: Заменили 'any' на точную функцию генератора
+  prng: () => number,
   setBlock: SetBlockFn,
 ) {
   const h = Math.floor(prng() * 25) + 40;
@@ -828,12 +884,28 @@ export function buildYggdrasils(
   cellZ: number,
   setBlock: SetBlockFn,
 ) {
+  const cfg = getWorldConfig();
   const yggs = getYggdrasilsInCell(cellX, cellZ);
 
   for (const ygg of yggs) {
     const wy = getSurfaceHeight(ygg.x, ygg.z) + 1;
-    if (wy - 1 < WATER_LEVEL) continue;
+    if (wy - 1 < cfg.waterLevel) continue;
+    if (wy + 84 > cfg.maxY) continue;
     const prng = alea(`${currentWorldSeed}_ygg_shape_${ygg.x}_${ygg.z}`);
     drawYggdrasil(ygg.x, wy, ygg.z, prng, setBlock);
   }
+}
+
+export function getNaturalPlantAt(wx: number, wz: number): number {
+  const patch = noise2D(wx * 0.06 - 2100, wz * 0.06 + 2100);
+  if (patch < -0.15) return BLOCK_AIR;
+
+  let h = seedHash ^ Math.imul(wx, 374761393) ^ Math.imul(wz, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  const r = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+
+  if (r < 0.00625) return BLOCK_ROSE;
+  if (r < 0.08125) return BLOCK_TALL_GRASS;
+  if (r < 0.28125) return BLOCK_SHORT_GRASS;
+  return BLOCK_AIR;
 }

@@ -2,18 +2,19 @@ import { useRef, useEffect } from "react";
 import * as THREE from "three";
 import {
   initTerrainSeed,
-  BOTTOM_STONE_Y,
-  BOTTOM_FLOOR_Y,
+  getBottomStoneY,
+  getBottomFloorY,
 } from "../../../utils/terrain";
 import { getGlobalBlock } from "../../../store/chunkStore";
 
 import {
-  BLOCK_SIZE, // <-- добавить
+  BLOCK_SIZE,
   IS_MOBILE,
   BLOCK_STONE,
   isTorchBlock,
   isWaterBlock,
   getWaterSurfaceRatio,
+  isPlantBlock,
 } from "../../../utils/constants";
 import { soundManager } from "../../../utils/soundManager";
 import { mobileControls } from "../../../utils/mobileControls";
@@ -108,13 +109,12 @@ export function usePlayerPhysics({
     blockYIndex: number,
     worldZ: number,
   ) => {
-    // Невидимые стены по краям мира и снизу
     if (
       worldX < 0 ||
       worldX >= mapSize ||
       worldZ < 0 ||
       worldZ >= mapSize ||
-      blockYIndex <= BOTTOM_FLOOR_Y
+      blockYIndex <= getBottomFloorY()
     ) {
       return true;
     }
@@ -122,7 +122,12 @@ export function usePlayerPhysics({
     const bType = getGlobalBlock(worldX, blockYIndex, worldZ);
     if (bType === -1) return true;
 
-    return bType !== 0 && !isTorchBlock(bType) && !isWaterBlock(bType);
+    return (
+      bType !== 0 &&
+      !isTorchBlock(bType) &&
+      !isWaterBlock(bType) &&
+      !isPlantBlock(bType)
+    );
   };
 
   const fillPlayerGrids = (posX: number, posZ: number) => {
@@ -147,14 +152,14 @@ export function usePlayerPhysics({
   const getGroundYAt = (posX: number, posZ: number, playerY: number) => {
     fillPlayerGrids(posX, posZ);
     const startBlockY = getBlockY(playerY + 0.5);
-    // Минимальный пол — верхняя грань невидимого дна (BOTTOM_FLOOR_Y = -32 => -48.0)
-    let maxGround = BOTTOM_FLOOR_Y * BLOCK_SIZE;
+    let maxGround = getBottomFloorY() * BLOCK_SIZE;
+    const minStoneY = getBottomStoneY();
 
     for (let i = 0; i < gridCount; i++) {
       const gx = gridXs[i];
       const gz = gridZs[i];
 
-      for (let y = startBlockY; y >= BOTTOM_STONE_Y; y--) {
+      for (let y = startBlockY; y >= minStoneY; y--) {
         if (isSolidBlockOptimized(gx, y, gz)) {
           const groundY = y * BLOCK_SIZE;
           if (groundY > maxGround) maxGround = groundY;
@@ -320,7 +325,6 @@ export function usePlayerPhysics({
       }
     }
 
-    // Невидимые стены по краям мира (X/Z)
     const minBoundary = -0.75 + PLAYER_RADIUS;
     const maxBoundary = mapSize * BLOCK_SIZE - 0.75 - PLAYER_RADIUS;
 
@@ -356,7 +360,6 @@ export function usePlayerPhysics({
     let nextVelocityY = velocityY.current;
 
     if (inWater && !isShallowWading) {
-      // Сопротивление воды гасит скорость падения и вертикальный разгон
       const waterDrag = Math.max(0, 1 - 6.0 * dt);
       nextVelocityY *= waterDrag;
 
@@ -421,8 +424,7 @@ export function usePlayerPhysics({
       nextVelocityY = 0;
     }
 
-    // Страховка: не даём упасть ниже невидимого дна мира
-    const minWorldY = BOTTOM_FLOOR_Y * BLOCK_SIZE;
+    const minWorldY = getBottomFloorY() * BLOCK_SIZE;
     if (nextY < minWorldY) {
       nextY = minWorldY;
       if (nextVelocityY < 0) nextVelocityY = 0;
@@ -432,7 +434,6 @@ export function usePlayerPhysics({
     posRef.current.y = nextY;
 
     if (inWater) {
-      // Вода полностью сбрасывает высоту падения
       fallStartYRef.current = posRef.current.y;
       isFirstLandingRef.current = false;
 
