@@ -1,15 +1,21 @@
 import {
   BLOCK_AIR,
+  BLOCK_COBBLESTONE,
+  BLOCK_LAVA,
+  BLOCK_STONE,
   BLOCK_WATER,
   BLOCK_WATER_FLOW_1,
   BLOCK_WATER_FLOW_7,
   BLOCK_WATER_FALL,
   isWaterBlock,
+  isLavaBlock,
   isTorchBlock,
+  isFireBlock,
 } from "./constants";
 import { getWorldConfig } from "./worldConfig";
 import { getGlobalBlock } from "../store/chunkStore";
 import { blockStore } from "../store/blockStore";
+import { packBlockKey } from "./coordKey";
 
 const MAX_UPDATES_PER_TICK = 96;
 
@@ -22,7 +28,7 @@ const HORIZONTAL_DIRS = [
 
 class WaterFlowManager {
   private queue: { x: number; y: number; z: number }[] = [];
-  private queuedKeys = new Set<string>();
+  private queuedKeys = new Set<number>();
 
   private enqueue(x: number, y: number, z: number) {
     const { mapSize, minY, maxY } = getWorldConfig();
@@ -36,7 +42,7 @@ class WaterFlowManager {
     ) {
       return;
     }
-    const key = `${x},${y},${z}`;
+    const key = packBlockKey(x, y, z);
     if (this.queuedKeys.has(key)) return;
     this.queuedKeys.add(key);
     this.queue.push({ x, y, z });
@@ -76,7 +82,7 @@ class WaterFlowManager {
     const batchSize = Math.min(this.queue.length, MAX_UPDATES_PER_TICK);
     const currentBatch = this.queue.splice(0, batchSize);
     for (const pos of currentBatch) {
-      this.queuedKeys.delete(`${pos.x},${pos.y},${pos.z}`);
+      this.queuedKeys.delete(packBlockKey(pos.x, pos.y, pos.z));
     }
 
     const changes: { x: number; y: number; z: number; type: number }[] = [];
@@ -95,7 +101,11 @@ class WaterFlowManager {
 
       if (curr === BLOCK_WATER) {
         desired = BLOCK_WATER;
-      } else if (curr === BLOCK_AIR || isWaterBlock(curr)) {
+      } else if (
+        curr === BLOCK_AIR ||
+        isFireBlock(curr) ||
+        isWaterBlock(curr)
+      ) {
         let minNeighbor = 99;
         let sourceNeighbors = 0;
         let unloadedNeighbor = false;
@@ -119,7 +129,12 @@ class WaterFlowManager {
           const nbSpread = this.getSpreadLevel(nb);
           if (nbSpread > 0) {
             const nbBelow = y > minY ? getGlobalBlock(nx, y - 1, nz) : 1;
-            if (nbBelow === BLOCK_AIR || isWaterBlock(nbBelow)) {
+            if (
+              nbBelow === BLOCK_AIR ||
+              isFireBlock(nbBelow) ||
+              nbBelow === BLOCK_WATER_FALL ||
+              (nbBelow >= BLOCK_WATER_FLOW_1 && nbBelow <= BLOCK_WATER_FLOW_7)
+            ) {
               continue;
             }
           }
@@ -143,6 +158,21 @@ class WaterFlowManager {
         } else {
           const newLevel = minNeighbor + 1;
           desired = newLevel <= 7 ? BLOCK_WATER + newLevel : BLOCK_AIR;
+        }
+
+        if (isFireBlock(curr) && !isWaterBlock(desired)) {
+          continue;
+        }
+      } else if (isLavaBlock(curr)) {
+        const hasWaterAdjacent =
+          isWaterBlock(above) ||
+          HORIZONTAL_DIRS.some(([dx, dz]) =>
+            isWaterBlock(getGlobalBlock(x + dx, y, z + dz)),
+          );
+        if (hasWaterAdjacent) {
+          desired = curr === BLOCK_LAVA ? BLOCK_STONE : BLOCK_COBBLESTONE;
+        } else {
+          continue;
         }
       } else {
         continue;
@@ -168,14 +198,17 @@ class WaterFlowManager {
         if (
           y > minY &&
           (below === BLOCK_AIR ||
+            isFireBlock(below) ||
+            isLavaBlock(below) ||
             (below >= BLOCK_WATER_FLOW_1 && below <= BLOCK_WATER_FLOW_7))
         ) {
           this.enqueue(x, y - 1, z);
         }
-
         const canSpreadHorizontally =
           effectiveBlock === BLOCK_WATER ||
-          (below !== BLOCK_AIR && !isWaterBlock(below));
+          (below !== BLOCK_AIR &&
+            below !== BLOCK_WATER_FALL &&
+            !(below >= BLOCK_WATER_FLOW_1 && below <= BLOCK_WATER_FLOW_7));
 
         if (canSpreadHorizontally && this.getSpreadLevel(effectiveBlock) < 7) {
           for (const [dx, dz] of HORIZONTAL_DIRS) {
@@ -185,6 +218,8 @@ class WaterFlowManager {
             const nb = getGlobalBlock(nx, y, nz);
             if (
               nb === BLOCK_AIR ||
+              isFireBlock(nb) ||
+              isLavaBlock(nb) ||
               (isWaterBlock(nb) &&
                 this.getSpreadLevel(nb) >
                   this.getSpreadLevel(effectiveBlock) + 1)

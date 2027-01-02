@@ -9,9 +9,6 @@ interface DayNightCycleProps {
   timeRef: React.MutableRefObject<number>;
 }
 
-// -------------------------------------------------------------
-// Canvas-текстуры
-// -------------------------------------------------------------
 const createSunCanvas = () => {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
@@ -125,13 +122,6 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
   const skyShaderRef = useRef<THREE.ShaderMaterial>(null);
   const celestialWheelRef = useRef<THREE.Group>(null);
 
-  const sunMeshRef = useRef<THREE.Group>(null);
-  const moonMeshRef = useRef<THREE.Group>(null);
-
-  const dirLightRef = useRef<THREE.DirectionalLight>(null);
-  const moonLightRef = useRef<THREE.DirectionalLight>(null);
-  const hemiLightRef = useRef<THREE.HemisphereLight>(null);
-
   const sunGlowMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const moonGlowMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
@@ -161,13 +151,6 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
       blockDay: new THREE.Color("#ffffff"),
       blockSunset: new THREE.Color("#ffebd6"),
       blockNight: new THREE.Color("#637a9c"),
-
-      dayHemiSky: new THREE.Color("#fffaf0"),
-      sunsetHemiSky: new THREE.Color("#ffc29e"),
-      nightHemiSky: new THREE.Color("#1a263d"),
-      dayHemiGround: new THREE.Color("#92a38b"),
-      sunsetHemiGround: new THREE.Color("#523e32"),
-      nightHemiGround: new THREE.Color("#090e17"),
     }),
     [],
   );
@@ -191,11 +174,9 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
     return stars;
   }, []);
 
-  const sunWorldPos = useMemo(() => new THREE.Vector3(), []);
-  const moonWorldPos = useMemo(() => new THREE.Vector3(), []);
-
   const currentSkyTop = useMemo(() => new THREE.Color(), []);
   const currentFog = useMemo(() => new THREE.Color(), []);
+  const currentBlockColor = useMemo(() => new THREE.Color(), []);
 
   const softSunsetSky = useMemo(
     () =>
@@ -336,25 +317,6 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
       starsInitialized.current = true;
     }
 
-    if (sunMeshRef.current) sunMeshRef.current.getWorldPosition(sunWorldPos);
-    if (moonMeshRef.current) moonMeshRef.current.getWorldPosition(moonWorldPos);
-
-    if (dirLightRef.current) {
-      dirLightRef.current.position.copy(sunWorldPos);
-      dirLightRef.current.intensity = THREE.MathUtils.lerp(0, 0.2, blend);
-      dirLightRef.current.target.position.set(camPos.x, 0, camPos.z);
-      dirLightRef.current.target.updateMatrixWorld();
-    }
-
-    if (moonLightRef.current) {
-      moonLightRef.current.position.copy(moonWorldPos);
-      moonLightRef.current.intensity = THREE.MathUtils.lerp(0.25, 0, blend);
-      moonLightRef.current.target.position.set(camPos.x, 0, camPos.z);
-      moonLightRef.current.target.updateMatrixWorld();
-    }
-
-    const currentBlockColor = new THREE.Color();
-
     if (elevation < SUN_PHASE_1) {
       currentBlockColor.copy(colors.blockNight);
     } else if (elevation >= SUN_PHASE_1 && elevation < SUN_PHASE_2) {
@@ -370,22 +332,13 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
     }
 
     customFogUniforms.skyLightColor.value.copy(currentBlockColor);
-
-    if (hemiLightRef.current) {
-      hemiLightRef.current.intensity = THREE.MathUtils.lerp(0.1, 1.0, blend);
-      hemiLightRef.current.color.copy(currentBlockColor);
-      hemiLightRef.current.groundColor.copy(colors.nightHemiGround);
-    }
   });
 
   return (
     <>
-      <hemisphereLight ref={hemiLightRef} />
-      <directionalLight ref={dirLightRef} color="#ffffff" intensity={0} />
-      <directionalLight ref={moonLightRef} color="#90b0e0" intensity={0} />
-
-      <mesh ref={skyDomeRef} renderOrder={-1}>
-        <sphereGeometry args={[950, 32, 16]} />
+      {/* renderOrder={10}: рисуется ПОСЛЕ непрозрачной земли (Early-Z отсекает ~70% экрана) и ДО прозрачных облаков/воды */}
+      <mesh ref={skyDomeRef} renderOrder={10}>
+        <sphereGeometry args={[950, 24, 12]} />
         <shaderMaterial
           ref={skyShaderRef}
           side={THREE.BackSide}
@@ -437,11 +390,7 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
         </instancedMesh>
 
         <group ref={celestialWheelRef}>
-          <group
-            ref={sunMeshRef}
-            position={[0, RADIUS, 0]}
-            rotation={[Math.PI / 2, 0, 0]}
-          >
+          <group position={[0, RADIUS, 0]} rotation={[Math.PI / 2, 0, 0]}>
             <mesh>
               <boxGeometry args={[150, 150, 2]} />
               <meshBasicMaterial map={sunTexture} fog={false} />
@@ -458,11 +407,7 @@ export function DayNightCycle({ isPaused, timeRef }: DayNightCycleProps) {
             </mesh>
           </group>
 
-          <group
-            ref={moonMeshRef}
-            position={[0, -RADIUS, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-          >
+          <group position={[0, -RADIUS, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <mesh>
               <boxGeometry args={[98, 98, 2]} />
               <meshBasicMaterial map={moonTexture} fog={false} />

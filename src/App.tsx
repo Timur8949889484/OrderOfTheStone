@@ -33,8 +33,19 @@ import { inventoryStore } from "./store/inventoryStore";
 import { blockStore } from "./store/blockStore";
 import { InventoryModal } from "./components/UI/Inventory/InventoryModal";
 import { FurnaceModal } from "./components/UI/Furnace/FurnaceModal";
+import { ChestModal } from "./components/UI/Chest/ChestModal";
 import { furnaceStore } from "./store/furnaceStore";
+import { chestStore } from "./store/chestStore";
 import { farmStore } from "./store/farmStore";
+import { fireStore } from "./store/fireStore";
+import { pressurePlateStore } from "./store/pressurePlateStore";
+import { buttonStore } from "./store/buttonStore";
+import { leverStore } from "./store/leverStore";
+import { bedStore } from "./store/bedStore";
+import { leafDecayStore } from "./store/leafDecayStore";
+import { chatStore } from "./store/chatStore";
+import { Chat } from "./components/UI/Chat/Chat";
+import { gameEvents } from "./utils/gameEvents";
 import "./App.scss";
 
 function App() {
@@ -83,17 +94,40 @@ function App() {
   );
 
   const { isDead } = useHealth();
-  const { setIsInventoryOpen, setActiveFurnaceKey } = gameState;
+  const {
+    setIsInventoryOpen,
+    setIsChatOpen,
+    setActiveFurnaceKey,
+    activeChest,
+    setActiveChest,
+  } = gameState;
 
   useEffect(() => {
     if (!isDead) return;
     inventoryStore.returnAllTempItems();
     setIsInventoryOpen(false);
+    setIsChatOpen(false);
     setActiveFurnaceKey(null);
+    if (activeChest) {
+      gameEvents.emit("chest-anim", {
+        x: activeChest.x,
+        y: activeChest.y,
+        z: activeChest.z,
+        open: false,
+      });
+      setActiveChest(null);
+    }
     if (!IS_MOBILE && controlsRef.current) {
       controlsRef.current.unlock();
     }
-  }, [isDead, setIsInventoryOpen, setActiveFurnaceKey]);
+  }, [
+    isDead,
+    setIsInventoryOpen,
+    setIsChatOpen,
+    setActiveFurnaceKey,
+    activeChest,
+    setActiveChest,
+  ]);
 
   const getSafeSpawnPos = () => {
     const cfg = getWorldConfig(gameState.currentWorld?.world_size);
@@ -129,7 +163,7 @@ function App() {
   };
 
   const handleRespawn = () => {
-    playerPosRef.current = getSafeSpawnPos();
+    playerPosRef.current = bedStore.getRespawnPos() ?? getSafeSpawnPos();
     window.dispatchEvent(new CustomEvent("player-respawn"));
     healthStore.respawn();
     gameState.setIsPaused(false);
@@ -142,7 +176,20 @@ function App() {
     if (controlsRef.current) controlsRef.current.unlock();
     inventoryStore.returnAllTempItems();
     gameState.setIsInventoryOpen(false);
+    gameState.setIsChatOpen(false);
+    bedStore.init();
+    leafDecayStore.clear();
+    chatStore.clear();
     gameState.setActiveFurnaceKey(null);
+    if (gameState.activeChest) {
+      gameEvents.emit("chest-anim", {
+        x: gameState.activeChest.x,
+        y: gameState.activeChest.y,
+        z: gameState.activeChest.z,
+        open: false,
+      });
+      gameState.setActiveChest(null);
+    }
 
     if (healthStore.isDead) {
       playerPosRef.current = getSafeSpawnPos();
@@ -180,7 +227,9 @@ function App() {
             !gameState.isMenuVisible &&
             !gameState.isPaused &&
             !gameState.isInventoryOpen &&
+            !gameState.isChatOpen &&
             !gameState.activeFurnaceKey &&
+            !gameState.activeChest &&
             !isDead &&
             !document.pointerLockElement
           ) {
@@ -213,7 +262,15 @@ function App() {
               inventoryStore.init(world.inventory);
               blockStore.init(world.modified_blocks);
               furnaceStore.init();
+              chestStore.init();
               farmStore.init();
+              fireStore.init();
+              pressurePlateStore.init();
+              buttonStore.init();
+              leverStore.init();
+              bedStore.init();
+              leafDecayStore.clear();
+              chatStore.clear();
               healthStore.init();
 
               gameState.setCurrentWorld(world);
@@ -228,7 +285,9 @@ function App() {
         {gameState.isPaused &&
           !isDead &&
           !gameState.isInventoryOpen &&
+          !gameState.isChatOpen &&
           !gameState.activeFurnaceKey &&
+          !gameState.activeChest &&
           gameState.isGameStarted &&
           !gameState.isMenuVisible && (
             <PauseMenu
@@ -262,15 +321,35 @@ function App() {
             />
           )}
 
+        {gameState.activeChest &&
+          !isDead &&
+          gameState.isGameStarted &&
+          !gameState.isMenuVisible && (
+            <ChestModal
+              chestKey={gameState.activeChest.key}
+              isDouble={gameState.activeChest.isDouble}
+              onClose={gameState.closeChest}
+            />
+          )}
+
+        {gameState.isGameStarted && !gameState.isMenuVisible && !isDead && (
+          <Chat
+            isOpen={gameState.isChatOpen}
+            initialText={gameState.chatInitialText}
+            onClose={gameState.closeChat}
+          />
+        )}
+
         <GameOverlay
           showFPS={gameState.showFPS}
           fpsTextRef={gameState.fpsTextRef as RefObject<HTMLDivElement>}
-          isPaused={gameState.isPaused || isDead}
+          isPaused={gameState.isPaused || isDead || gameState.isChatOpen}
           isGameStarted={gameState.isGameStarted}
           isMenuVisible={gameState.isMenuVisible}
           isInventoryOpen={
             gameState.isInventoryOpen ||
             Boolean(gameState.activeFurnaceKey) ||
+            Boolean(gameState.activeChest) ||
             isDead
           }
           isPointerLocked={gameState.isPointerLocked}
@@ -278,35 +357,40 @@ function App() {
           onOpenInventory={gameState.openInventory}
         />
 
-        <GameScene
-          isPaused={gameState.isPaused || isDead}
-          isInventoryOpen={
-            gameState.isInventoryOpen ||
-            Boolean(gameState.activeFurnaceKey) ||
-            isDead
-          }
-          isGameStarted={gameState.isGameStarted}
-          isGenerating={gameState.isGenerating}
-          timeRef={timeRef}
-          currentChunkX={currentChunkX}
-          currentChunkZ={currentChunkZ}
-          onBlockBreak={handleBlockBreak}
-          onBlockPlace={handleBlockPlace}
-          controlsRef={controlsRef}
-          fpsTextRef={gameState.fpsTextRef as RefObject<HTMLDivElement>}
-          setShowFPS={gameState.setShowFPS}
-          handleUnlock={gameState.handleUnlock}
-          setIsPaused={gameState.setIsPaused}
-          currentWorldId={gameState.currentWorld?.id}
-          currentWorldSeed={gameState.currentWorld?.seed}
-          currentWorldSize={gameState.currentWorld?.world_size}
-          playerPosRef={playerPosRef}
-          handleChunkChange={handleChunkChange}
-          isReady={isReady}
-          onOpenInventory={gameState.openInventory}
-          onOpenFurnace={gameState.openFurnace}
-          setIsPointerLocked={gameState.setIsPointerLocked}
-        />
+        {gameState.isGenerating && (
+          <GameScene
+            isPaused={gameState.isPaused || isDead || gameState.isChatOpen}
+            isInventoryOpen={
+              gameState.isInventoryOpen ||
+              Boolean(gameState.activeFurnaceKey) ||
+              Boolean(gameState.activeChest) ||
+              isDead
+            }
+            isGameStarted={gameState.isGameStarted}
+            isGenerating={gameState.isGenerating}
+            timeRef={timeRef}
+            currentChunkX={currentChunkX}
+            currentChunkZ={currentChunkZ}
+            onBlockBreak={handleBlockBreak}
+            onBlockPlace={handleBlockPlace}
+            controlsRef={controlsRef}
+            fpsTextRef={gameState.fpsTextRef as RefObject<HTMLDivElement>}
+            setShowFPS={gameState.setShowFPS}
+            handleUnlock={gameState.handleUnlock}
+            setIsPaused={gameState.setIsPaused}
+            currentWorldId={gameState.currentWorld?.id}
+            currentWorldSeed={gameState.currentWorld?.seed}
+            currentWorldSize={gameState.currentWorld?.world_size}
+            playerPosRef={playerPosRef}
+            handleChunkChange={handleChunkChange}
+            isReady={isReady}
+            onOpenInventory={gameState.openInventory}
+            onOpenChat={gameState.openChat}
+            onOpenFurnace={gameState.openFurnace}
+            onOpenChest={gameState.openChest}
+            setIsPointerLocked={gameState.setIsPointerLocked}
+          />
+        )}
       </div>
     </>
   );

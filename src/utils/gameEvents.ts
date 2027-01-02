@@ -34,7 +34,12 @@ export interface GameEventMap {
   "player-drop-active": { dropAll?: boolean } | undefined;
   "player-drop-specific": { blockType: number; count: number };
   "player-respawn": undefined;
+  "player-swing": undefined;
+  "chest-anim": { x: number; y: number; z: number; open: boolean };
+  "region-rebuilt": { rKey: number };
   "player-underwater-change": { underwater: boolean };
+  "player-burning-change": { burning: boolean };
+  "spawn-smoke-burst": { x: number; y: number; z: number; count?: number };
   "chunk-loaded": { x: number; z: number };
   "gpu-compile": undefined;
   "gpu-compile-complete": undefined;
@@ -48,6 +53,15 @@ export interface GameEventMap {
     vz: number;
     isCritical: boolean;
   };
+  "throw-egg": {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+  };
+  "sleep-fade": { opacity: number };
 }
 
 type Listener<T> = (payload: T) => void;

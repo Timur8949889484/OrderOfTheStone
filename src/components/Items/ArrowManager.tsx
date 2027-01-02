@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { MutableRefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
@@ -8,10 +8,26 @@ import {
   isPlantBlock,
   isTorchBlock,
   isWaterBlock,
+  isDoorBlock,
+  isOpenDoor,
+  getDoorBox,
+  isPressurePlateBlock,
+  isButtonBlock,
+  getButtonBox,
+  isTrapdoorBlock,
+  isOpenTrapdoor,
+  getTrapdoorBox,
+  isLadderBlock,
+  isFireBlock,
+  isLavaBlock,
 } from "../../utils/constants";
 import { getGlobalBlock } from "../../store/chunkStore";
 import { blockStore } from "../../store/blockStore";
 import { inventoryStore } from "../../store/inventoryStore";
+import { mobStore } from "../../store/mobStore";
+import { buttonStore } from "../../store/buttonStore";
+import { pressurePlateStore } from "../../store/pressurePlateStore";
+import { packBlockKey } from "../../utils/coordKey";
 import { arrowEntityTexture, customFogUniforms } from "../../utils/materials";
 import { getWorldConfig } from "../../utils/worldConfig";
 import { soundManager } from "../../utils/soundManager";
@@ -120,6 +136,8 @@ function createArrowEntityGeometry(): THREE.BufferGeometry {
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
+  // Поворот оперения на 45° сразу в геометрии, чтобы рисовать всё одним InstancedMesh
+  geo.rotateZ(Math.PI / 4);
   return geo;
 }
 
@@ -131,21 +149,18 @@ function createCritParticleTexture(): THREE.CanvasTexture {
 
   ctx.clearRect(0, 0, 7, 7);
 
-  // Внешние тёмно-коричневые края X-креста
   ctx.fillStyle = "#7a5846";
   ctx.fillRect(0, 0, 2, 2);
   ctx.fillRect(5, 0, 2, 2);
   ctx.fillRect(0, 5, 2, 2);
   ctx.fillRect(5, 5, 2, 2);
 
-  // Средние тёпло-коричневые пиксели
   ctx.fillStyle = "#a87b62";
   ctx.fillRect(1, 1, 2, 2);
   ctx.fillRect(4, 1, 2, 2);
   ctx.fillRect(1, 4, 2, 2);
   ctx.fillRect(4, 4, 2, 2);
 
-  // Светло-бежевая сердцевина
   ctx.fillStyle = "#cfa38a";
   ctx.fillRect(2, 2, 3, 3);
   ctx.fillStyle = "#e0bba4";
@@ -158,7 +173,14 @@ function createCritParticleTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function isSolidArrowObstacle(gx: number, gy: number, gz: number): boolean {
+function isSolidArrowObstacle(
+  gx: number,
+  gy: number,
+  gz: number,
+  px?: number,
+  py?: number,
+  pz?: number,
+): boolean {
   const { mapSize, minY } = getWorldConfig();
   if (gx < 0 || gx >= mapSize || gz < 0 || gz >= mapSize || gy <= minY - 1) {
     return true;
@@ -166,13 +188,68 @@ function isSolidArrowObstacle(gx: number, gy: number, gz: number): boolean {
 
   const b = getGlobalBlock(gx, gy, gz);
   if (b === -1) return true;
+  if (isTrapdoorBlock(b)) {
+    if (px === undefined || py === undefined || pz === undefined) {
+      return !isOpenTrapdoor(b);
+    }
+    const tBox = getTrapdoorBox(b, BLOCK_SIZE);
+    const cx = gx * BLOCK_SIZE;
+    const cy = (gy - 0.5) * BLOCK_SIZE;
+    const cz = gz * BLOCK_SIZE;
+    return (
+      px >= cx + tBox.x0 &&
+      px <= cx + tBox.x1 &&
+      py >= cy + tBox.y0 &&
+      py <= cy + tBox.y1 &&
+      pz >= cz + tBox.z0 &&
+      pz <= cz + tBox.z1
+    );
+  }
+  if (isDoorBlock(b)) {
+    if (px === undefined || pz === undefined) return !isOpenDoor(b);
+    const dBox = getDoorBox(b, BLOCK_SIZE);
+    const cx = gx * BLOCK_SIZE;
+    const cz = gz * BLOCK_SIZE;
+    return (
+      px >= cx + dBox.x0 &&
+      px <= cx + dBox.x1 &&
+      pz >= cz + dBox.z0 &&
+      pz <= cz + dBox.z1
+    );
+  }
+  if (isButtonBlock(b)) {
+    if (px === undefined || py === undefined || pz === undefined) return true;
+    const bBox = getButtonBox(b, BLOCK_SIZE);
+    const cx = gx * BLOCK_SIZE;
+    const cy = (gy - 0.5) * BLOCK_SIZE;
+    const cz = gz * BLOCK_SIZE;
+    return (
+      px >= cx + bBox.x0 &&
+      px <= cx + bBox.x1 &&
+      py >= cy + bBox.y0 &&
+      py <= cy + bBox.y1 &&
+      pz >= cz + bBox.z0 &&
+      pz <= cz + bBox.z1
+    );
+  }
   return (
     b > 0 &&
     !isWaterBlock(b) &&
     !isTorchBlock(b) &&
     !isPlantBlock(b) &&
+    !isPressurePlateBlock(b) &&
+    !isLadderBlock(b) &&
+    !isFireBlock(b) &&
+    !isLavaBlock(b) &&
     !blockStore.isBlockBroken(gx, gy, gz)
   );
+}
+
+function disposeMeshDefaults(mesh: THREE.InstancedMesh) {
+  mesh.geometry?.dispose();
+  const mat = mesh.material;
+  if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+  else mat?.dispose();
 }
 
 export function ArrowManager({
@@ -183,44 +260,63 @@ export function ArrowManager({
   const arrowsRef = useRef<ArrowData[]>([]);
   const particlesRef = useRef<CritParticle[]>([]);
 
-  const arrowGroupRefs = useRef<(THREE.Group | null)[]>([]);
-  const arrowInnerRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const arrowMeshRef = useRef<THREE.InstancedMesh>(null);
+  const arrowMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const particleMeshRef = useRef<THREE.InstancedMesh>(null);
 
-  const particleGeo = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
-  const particleMat = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        map: createCritParticleTexture(),
-        transparent: true,
-        alphaTest: 0.1,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    [],
-  );
+  useEffect(() => {
+    const arrowMesh = arrowMeshRef.current;
+    const particleMesh = particleMeshRef.current;
+    if (!arrowMesh || !particleMesh) return;
 
-  const arrowGeo = useMemo(() => createArrowEntityGeometry(), []);
-  const arrowMat = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        map: arrowEntityTexture,
-        alphaTest: 0.5,
-        side: THREE.DoubleSide,
-      }),
-    [],
-  );
+    const arrowGeo = createArrowEntityGeometry();
+    const arrowMat = new THREE.MeshBasicMaterial({
+      map: arrowEntityTexture,
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+    });
+
+    const critTex = createCritParticleTexture();
+    const particleGeo = new THREE.PlaneGeometry(1, 1);
+    const particleMat = new THREE.MeshBasicMaterial({
+      map: critTex,
+      transparent: true,
+      alphaTest: 0.1,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    disposeMeshDefaults(arrowMesh);
+    arrowMesh.geometry = arrowGeo;
+    arrowMesh.material = arrowMat;
+    arrowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    arrowMesh.count = 0;
+
+    disposeMeshDefaults(particleMesh);
+    particleMesh.geometry = particleGeo;
+    particleMesh.material = particleMat;
+    particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    particleMesh.count = 0;
+
+    arrowMatRef.current = arrowMat;
+
+    return () => {
+      arrowMatRef.current = null;
+      arrowGeo.dispose();
+      arrowMat.dispose();
+      particleGeo.dispose();
+      particleMat.dispose();
+      critTex.dispose();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isGenerating) {
       arrowsRef.current = [];
       particlesRef.current = [];
-      arrowGroupRefs.current.forEach((g) => {
-        if (g) g.visible = false;
-      });
-      if (particleMeshRef.current) {
-        particleMeshRef.current.count = 0;
-      }
+      pressurePlateStore.clearArrowCells();
+      if (arrowMeshRef.current) arrowMeshRef.current.count = 0;
+      if (particleMeshRef.current) particleMeshRef.current.count = 0;
       return;
     }
 
@@ -263,16 +359,28 @@ export function ArrowManager({
   useFrame(({ camera }, delta) => {
     if (isPaused || !isGenerating) return;
 
-    const dt = Math.min(delta, 0.05);
+    const arrowMesh = arrowMeshRef.current;
+    const pMesh = particleMeshRef.current;
+    if (!arrowMesh || !pMesh) return;
+
     const arrows = arrowsRef.current;
     const particles = particlesRef.current;
+
+    if (arrows.length === 0) {
+      pressurePlateStore.clearArrowCells();
+    }
+
+    if (arrows.length === 0 && particles.length === 0) {
+      if (arrowMesh.count !== 0) arrowMesh.count = 0;
+      if (pMesh.count !== 0) pMesh.count = 0;
+      return;
+    }
+
+    const dt = Math.min(delta, 0.05);
     const voidDespawnY = getWorldConfig().voidDespawnY;
 
-    const firstMesh = arrowInnerRefs.current[0];
-    if (firstMesh) {
-      (firstMesh.material as THREE.MeshBasicMaterial).color.copy(
-        customFogUniforms.skyLightColor.value,
-      );
+    if (arrowMatRef.current && arrows.length > 0) {
+      arrowMatRef.current.color.copy(customFogUniforms.skyLightColor.value);
     }
 
     for (let i = arrows.length - 1; i >= 0; i--) {
@@ -358,11 +466,27 @@ export function ArrowManager({
         const tipY = sy + a.dirY * 0.48;
         const tipZ = sz + a.dirZ * 0.48;
 
+        const hitMob = mobStore.findMobAtPoint(tipX, tipY, tipZ, 0.18);
+        if (hitMob) {
+          const speed = Math.hypot(a.vx, a.vy, a.vz);
+          const dmg =
+            Math.max(1, Math.round((speed / 84) * 7)) + (a.isCritical ? 3 : 0);
+          mobStore.damageMob(hitMob.id, dmg, a.dirX, a.dirZ, 6.2, true);
+          soundManager.playArrowHit();
+          soundManager.playMobHurt();
+          if (hitMob.kind === "pig") {
+            soundManager.playPigOink(hitMob.hp <= 0 ? 0.72 : 1.25);
+          }
+          arrows.splice(i, 1);
+          hit = true;
+          break;
+        }
+
         const gx = Math.round(tipX / BLOCK_SIZE);
         const gy = Math.floor(tipY / BLOCK_SIZE) + 1;
         const gz = Math.round(tipZ / BLOCK_SIZE);
 
-        if (isSolidArrowObstacle(gx, gy, gz)) {
+        if (isSolidArrowObstacle(gx, gy, gz, tipX, tipY, tipZ)) {
           a.x = sx - a.dirX * 0.04;
           a.y = sy - a.dirY * 0.04;
           a.z = sz - a.dirZ * 0.04;
@@ -375,6 +499,10 @@ export function ArrowManager({
           a.stuckZ = gz;
           a.shakeTimer = 0.28;
           a.isCritical = false;
+          const hitBlock = getGlobalBlock(gx, gy, gz);
+          if (isButtonBlock(hitBlock)) {
+            buttonStore.press(gx, gy, gz, hitBlock);
+          }
           soundManager.playArrowHit();
           hit = true;
           break;
@@ -410,29 +538,52 @@ export function ArrowManager({
       }
     }
 
-    for (let i = 0; i < MAX_ARROWS; i++) {
-      const group = arrowGroupRefs.current[i];
-      if (!group) continue;
-
-      if (i < arrows.length) {
-        const a = arrows[i];
-        group.visible = true;
-        group.position.set(a.x, a.y, a.z);
-        tempDir.set(a.dirX, a.dirY, a.dirZ);
-        tempLookTarget.copy(group.position).add(tempDir);
-        group.lookAt(tempLookTarget);
-
-        const inner = arrowInnerRefs.current[i];
-        if (inner) {
-          const wobble =
-            a.shakeTimer > 0
-              ? Math.sin(a.shakeTimer * 75) * (a.shakeTimer / 0.28) * 0.18
-              : 0;
-          inner.rotation.set(wobble, wobble * 0.7, Math.PI / 4);
+    const arrowPlateCells = new Set<number>();
+    const plateHalf = (7 * BLOCK_SIZE) / 16 + 0.16;
+    for (let i = 0; i < arrows.length; i++) {
+      const a = arrows[i];
+      for (const offset of [0, -0.35, 0.35] as const) {
+        const px = a.x + a.dirX * offset;
+        const py = a.y + a.dirY * offset;
+        const pz = a.z + a.dirZ * offset;
+        const gx = Math.round(px / BLOCK_SIZE);
+        const gy = Math.floor(py / BLOCK_SIZE) + 1;
+        const gz = Math.round(pz / BLOCK_SIZE);
+        if (
+          isPressurePlateBlock(getGlobalBlock(gx, gy, gz)) &&
+          Math.abs(px - gx * BLOCK_SIZE) < plateHalf &&
+          Math.abs(pz - gz * BLOCK_SIZE) < plateHalf &&
+          py >= (gy - 1) * BLOCK_SIZE - 0.18 &&
+          py <= (gy - 1) * BLOCK_SIZE + 0.55
+        ) {
+          arrowPlateCells.add(packBlockKey(gx, gy, gz));
         }
-      } else {
-        group.visible = false;
       }
+    }
+    pressurePlateStore.setArrowCells(arrowPlateCells);
+
+    const aCount = Math.min(arrows.length, MAX_ARROWS);
+    for (let i = 0; i < aCount; i++) {
+      const a = arrows[i];
+      tempDummy.position.set(a.x, a.y, a.z);
+      tempDir.set(a.dirX, a.dirY, a.dirZ);
+      tempLookTarget.copy(tempDummy.position).add(tempDir);
+      tempDummy.lookAt(tempLookTarget);
+
+      if (a.shakeTimer > 0) {
+        const wobble =
+          Math.sin(a.shakeTimer * 75) * (a.shakeTimer / 0.28) * 0.18;
+        tempDummy.rotateX(wobble);
+        tempDummy.rotateY(wobble * 0.7);
+      }
+
+      tempDummy.scale.set(1, 1, 1);
+      tempDummy.updateMatrix();
+      arrowMesh.setMatrixAt(i, tempDummy.matrix);
+    }
+    arrowMesh.count = aCount;
+    if (aCount > 0) {
+      arrowMesh.instanceMatrix.needsUpdate = true;
     }
 
     for (let i = particles.length - 1; i >= 0; i--) {
@@ -447,50 +598,33 @@ export function ArrowManager({
       p.z += p.vz * dt;
     }
 
-    const pMesh = particleMeshRef.current;
-    if (pMesh) {
-      const pCount = Math.min(particles.length, MAX_CRIT_PARTICLES);
-      for (let i = 0; i < pCount; i++) {
-        const p = particles[i];
-        const t = p.age / p.maxAge;
-        const s = p.scale * (1 - t * 0.65);
-        tempDummy.position.set(p.x, p.y, p.z);
-        tempDummy.quaternion.copy(camera.quaternion);
-        tempDummy.scale.set(s, s, s);
-        tempDummy.updateMatrix();
-        pMesh.setMatrixAt(i, tempDummy.matrix);
-      }
-      pMesh.count = pCount;
-      if (pCount > 0) {
-        pMesh.instanceMatrix.needsUpdate = true;
-      }
+    const pCount = Math.min(particles.length, MAX_CRIT_PARTICLES);
+    for (let i = 0; i < pCount; i++) {
+      const p = particles[i];
+      const t = p.age / p.maxAge;
+      const s = p.scale * (1 - t * 0.65);
+      tempDummy.position.set(p.x, p.y, p.z);
+      tempDummy.quaternion.copy(camera.quaternion);
+      tempDummy.scale.set(s, s, s);
+      tempDummy.updateMatrix();
+      pMesh.setMatrixAt(i, tempDummy.matrix);
+    }
+    pMesh.count = pCount;
+    if (pCount > 0) {
+      pMesh.instanceMatrix.needsUpdate = true;
     }
   });
 
   return (
     <group>
-      {Array.from({ length: MAX_ARROWS }, (_, i) => (
-        <group
-          key={i}
-          ref={(el) => {
-            arrowGroupRefs.current[i] = el;
-          }}
-          visible={false}
-        >
-          <mesh
-            ref={(el) => {
-              arrowInnerRefs.current[i] = el;
-            }}
-            geometry={arrowGeo}
-            material={arrowMat}
-            rotation={[0, 0, Math.PI / 4]}
-          />
-        </group>
-      ))}
-
+      <instancedMesh
+        ref={arrowMeshRef}
+        args={[undefined, undefined, MAX_ARROWS]}
+        frustumCulled={false}
+      />
       <instancedMesh
         ref={particleMeshRef}
-        args={[particleGeo, particleMat, MAX_CRIT_PARTICLES]}
+        args={[undefined, undefined, MAX_CRIT_PARTICLES]}
         frustumCulled={false}
       />
     </group>

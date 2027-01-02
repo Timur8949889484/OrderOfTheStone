@@ -335,6 +335,10 @@
     padding: 10px 16px;
   }
 
+  .main-menu.transparent-bg {
+    backdrop-filter: none !important;
+  }
+
   .title {
     font-size: 1.6rem !important;
     margin-bottom: 0.6rem !important;

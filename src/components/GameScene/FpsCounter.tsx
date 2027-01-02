@@ -1,11 +1,12 @@
 import { useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 
 interface FpsCounterProps {
   fpsTextRef: React.RefObject<HTMLDivElement | null>;
 }
 
 export function FpsCounter({ fpsTextRef }: FpsCounterProps) {
+  const { gl } = useThree();
   const lastFpsTime = useRef(0);
   const framesThisSecond = useRef(0);
 
@@ -14,14 +15,16 @@ export function FpsCounter({ fpsTextRef }: FpsCounterProps) {
     const now = performance.now();
 
     if (lastFpsTime.current === 0) {
-      lastFpsTime.current = lastFpsTime.current = now;
+      lastFpsTime.current = now;
     }
 
-    // Обновляем текст каждую секунду
     if (now - lastFpsTime.current >= 1000) {
       if (fpsTextRef.current) {
         const fps = framesThisSecond.current;
-        fpsTextRef.current.innerText = `FPS: ${fps}`;
+        const { calls, triangles } = gl.info.render;
+        const { geometries, textures } = gl.info.memory;
+        const trisK = (triangles / 1000).toFixed(1);
+        fpsTextRef.current.innerText = `FPS: ${fps} | Calls: ${calls} | Tris: ${trisK}k | Geo: ${geometries} | Tex: ${textures}`;
 
         if (fps < 30) {
           fpsTextRef.current.style.color = "red";
@@ -36,5 +39,5 @@ export function FpsCounter({ fpsTextRef }: FpsCounterProps) {
     }
   });
 
-  return null; // Компонент работает в фоне и ничего не рендерит
+  return null;
 }

@@ -462,6 +462,43 @@ class SoundManager {
     this.playGrain(true, 0, 0.055, "bandpass", 440 * p, 3.2, 0.24, 180 * p);
     this.playGrain(false, 0, 0.032, "bandpass", 1850 * p, 2.4, 0.18, 900 * p);
   }
+
+  public playMobHurt() {
+    const p = this.jitter(1, 0.1);
+    this.playGrain(true, 0, 0.09, "lowpass", 360 * p, 1.3, 0.34, 130 * p);
+    this.playGrain(false, 0, 0.035, "bandpass", 1600 * p, 1.8, 0.16, 850 * p);
+  }
+
+  public playPigOink(pitchScale = 1) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const p = this.jitter(1, 0.1) * pitchScale;
+
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(165 * p, now);
+    osc.frequency.exponentialRampToValueAtTime(220 * p, now + 0.06);
+    osc.frequency.exponentialRampToValueAtTime(140 * p, now + 0.16);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(420 * p, now);
+    filter.Q.setValueAtTime(2.6, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
 }
 
 export const soundManager = new SoundManager();

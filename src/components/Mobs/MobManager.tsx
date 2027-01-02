@@ -2,23 +2,63 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { getMobDef, type MobKind } from "../../registry/mobRegistry";
+import {
+  getMobDef,
+  pickMobKindForSpawn,
+  type MobKind,
+} from "../../registry/mobRegistry";
 import { mobStore, type MobEntity } from "../../store/mobStore";
 import { getGlobalBlock } from "../../store/chunkStore";
 import { settingsStore } from "../../store/settingsStore";
-import { customFogUniforms } from "../../utils/materials";
+import {
+  customFogUniforms,
+  createMobFireMaterial,
+} from "../../utils/materials";
 import { getWorldConfig } from "../../utils/worldConfig";
+import { packChunkKey } from "../../utils/coordKey";
+import { getBiome, getSurfaceHeight } from "../../utils/terrain";
 import {
   BLOCK_AIR,
   BLOCK_GRASS,
   BLOCK_SIZE,
+  CHUNK_SIZE,
+  IS_MOBILE,
+  ITEM_PORK,
+  ITEM_COOKED_PORK,
+  ITEM_LEATHER,
+  ITEM_BEEF,
+  ITEM_COOKED_BEEF,
+  ITEM_FEATHER,
+  ITEM_RAW_CHICKEN,
+  ITEM_COOKED_CHICKEN,
+  ITEM_EGG,
+  BLOCK_WOOL_WHITE,
   getWaterSurfaceRatio,
   isPlantBlock,
   isTorchBlock,
   isWaterBlock,
+  isLavaBlock,
+  isFenceBlock,
+  isFenceGateBlock,
+  isOpenFenceGate,
+  isOpenDoor,
+  isPressurePlateBlock,
+  isButtonBlock,
+  isOpenTrapdoor,
+  isLadderBlock,
+  isWallBlock,
+  isLeverBlock,
+  isFireBlock,
 } from "../../utils/constants";
+import { gameEvents } from "../../utils/gameEvents";
 import { PigModel } from "./PigModel";
-import type { MobVisualHandles } from "./mcModelUtils";
+import { CowModel } from "./CowModel";
+import { ChickenModel } from "./ChickenModel";
+import { SheepModel } from "./SheepModel";
+import {
+  updateAllSharedMobMaterialColors,
+  type MobVisualHandles,
+} from "./mcModelUtils";
 
 interface MobManagerProps {
   isPaused: boolean;
@@ -31,10 +71,54 @@ interface RenderedMob {
   kind: MobKind;
 }
 
-const MAX_MOBS = 12;
+const CHUNK_WORLD = CHUNK_SIZE * BLOCK_SIZE;
+const SECTOR_SIZE_BLOCKS = CHUNK_SIZE * 12; // сектор 4x4 чанка (64x64 блока)
+const AI_LOD_DIST_SQ = (CHUNK_WORLD * 3) ** 2;
+const AI_LOD_INTERVAL = IS_MOBILE ? 0.25 : 0.16;
+const HERD_COHESION_DIST_SQ = 12 * 12;
 const MOB_GRAVITY = 42;
 const MOB_JUMP_VEL = 13.0;
 const HURT_TINT = new THREE.Color(1.0, 0.38, 0.38);
+const tempCamDir = new THREE.Vector3();
+const mobFireGeo = new THREE.PlaneGeometry(1, 1);
+mobFireGeo.translate(0, 0.5, 0);
+const mobFireMat = createMobFireMaterial();
+
+function getGlobalMobCap(): number {
+  const rd = settingsStore.renderDistance;
+  return IS_MOBILE
+    ? Math.min(10, Math.max(6, rd * 3))
+    : Math.min(36, Math.max(16, rd * 5));
+}
+
+function findSurfaceGrassY(
+  gx: number,
+  gz: number,
+  _playerY: number,
+  cfg: ReturnType<typeof getWorldConfig>,
+): number | null {
+  if (gx < 2 || gx >= cfg.mapSize - 2 || gz < 2 || gz >= cfg.mapSize - 2) {
+    return null;
+  }
+
+  const gy = getSurfaceHeight(gx, gz);
+  if (gy < cfg.waterLevel || gy > cfg.maxY - 4) return null;
+  if (getGlobalBlock(gx, gy, gz) !== BLOCK_GRASS) return null;
+
+  const below = getGlobalBlock(gx, gy - 1, gz);
+  if (below <= 0 || isWaterBlock(below) || isPlantBlock(below)) return null;
+
+  const isSpaceFree = (t: number) => t === BLOCK_AIR || isPlantBlock(t);
+  if (
+    !isSpaceFree(getGlobalBlock(gx, gy + 1, gz)) ||
+    !isSpaceFree(getGlobalBlock(gx, gy + 2, gz)) ||
+    !isSpaceFree(getGlobalBlock(gx, gy + 3, gz))
+  ) {
+    return null;
+  }
+
+  return gy;
+}
 
 const GRID_SLOTS = 9;
 const gridXs = new Int32Array(GRID_SLOTS);
@@ -52,9 +136,29 @@ function isSolidForMob(gx: number, gy: number, gz: number): boolean {
   }
   const b = getGlobalBlock(gx, gy, gz);
   if (b === -1) return true;
-  return (
-    b !== BLOCK_AIR && !isTorchBlock(b) && !isWaterBlock(b) && !isPlantBlock(b)
-  );
+  if (
+    b === BLOCK_AIR ||
+    isTorchBlock(b) ||
+    isWaterBlock(b) ||
+    isPlantBlock(b) ||
+    isOpenFenceGate(b) ||
+    isOpenDoor(b) ||
+    isPressurePlateBlock(b) ||
+    isButtonBlock(b) ||
+    isLeverBlock(b) ||
+    isOpenTrapdoor(b) ||
+    isLadderBlock(b) ||
+    isFireBlock(b) ||
+    isLavaBlock(b)
+  ) {
+    const below = getGlobalBlock(gx, gy - 1, gz);
+    return (
+      isFenceBlock(below) ||
+      isWallBlock(below) ||
+      (isFenceGateBlock(below) && !isOpenFenceGate(below))
+    );
+  }
+  return true;
 }
 
 function fillMobGrids(posX: number, posZ: number, halfW: number) {
@@ -120,7 +224,19 @@ function getMobGroundY(
   }
   return maxGround;
 }
-
+function isSupportedAtY(
+  posX: number,
+  posZ: number,
+  posY: number,
+  halfW: number,
+): boolean {
+  const gy = getBlockY(posY - 0.05);
+  fillMobGrids(posX, posZ, halfW);
+  for (let i = 0; i < gridCount; i++) {
+    if (isSolidForMob(gridXs[i], gy, gridZs[i])) return true;
+  }
+  return false;
+}
 function getMobWaterState(
   posX: number,
   posY: number,
@@ -153,6 +269,42 @@ function getMobWaterState(
   return { inWater, maxSurfaceY };
 }
 
+function isMobInFire(
+  posX: number,
+  posY: number,
+  posZ: number,
+  halfW: number,
+  height: number,
+): boolean {
+  fillMobGrids(posX, posZ, halfW);
+  const lowY = getBlockY(posY + 0.05);
+  const highY = getBlockY(posY + height * 0.8);
+  for (let gy = lowY; gy <= highY; gy++) {
+    for (let i = 0; i < gridCount; i++) {
+      if (isFireBlock(getGlobalBlock(gridXs[i], gy, gridZs[i]))) return true;
+    }
+  }
+  return false;
+}
+
+function isMobInLava(
+  posX: number,
+  posY: number,
+  posZ: number,
+  halfW: number,
+  height: number,
+): boolean {
+  fillMobGrids(posX, posZ, halfW);
+  const lowY = getBlockY(posY + 0.05);
+  const highY = getBlockY(posY + height * 0.8);
+  for (let gy = lowY; gy <= highY; gy++) {
+    for (let i = 0; i < gridCount; i++) {
+      if (isLavaBlock(getGlobalBlock(gridXs[i], gy, gridZs[i]))) return true;
+    }
+  }
+  return false;
+}
+
 function hasSafeFloorAhead(wx: number, wy: number, wz: number): boolean {
   const gx = Math.round(wx / BLOCK_SIZE);
   const gz = Math.round(wz / BLOCK_SIZE);
@@ -161,8 +313,13 @@ function hasSafeFloorAhead(wx: number, wy: number, wz: number): boolean {
   for (let dy = 0; dy >= -2; dy--) {
     const checkY = feetBlockY + dy;
     const b = getGlobalBlock(gx, checkY, gz);
-    if (b === -1 || isWaterBlock(b)) return false;
-    if (b !== BLOCK_AIR && !isTorchBlock(b) && !isPlantBlock(b)) {
+    if (b === -1 || isWaterBlock(b) || isLavaBlock(b)) return false;
+    if (
+      b !== BLOCK_AIR &&
+      !isTorchBlock(b) &&
+      !isPlantBlock(b) &&
+      !isFireBlock(b)
+    ) {
       return true;
     }
   }
@@ -184,11 +341,14 @@ const MobView = React.memo(function MobView({
   id,
   kind,
   onBind,
+  onBindFire,
 }: {
   id: number;
   kind: MobKind;
   onBind: (id: number, handles: MobVisualHandles | null) => void;
+  onBindFire: (id: number, group: THREE.Group | null) => void;
 }) {
+  const fireRef = useRef<THREE.Group>(null);
   const handleBind = useCallback(
     (handles: MobVisualHandles | null) => {
       onBind(id, handles);
@@ -196,10 +356,50 @@ const MobView = React.memo(function MobView({
     [id, onBind],
   );
 
-  if (kind === "pig") {
-    return <PigModel onBindHandles={handleBind} />;
-  }
-  return null;
+  useEffect(() => {
+    onBindFire(id, fireRef.current);
+    return () => {
+      onBindFire(id, null);
+    };
+  }, [id, onBindFire]);
+
+  let model = null;
+  if (kind === "pig") model = <PigModel onBindHandles={handleBind} />;
+  else if (kind === "cow") model = <CowModel onBindHandles={handleBind} />;
+  else if (kind === "chicken")
+    model = <ChickenModel onBindHandles={handleBind} />;
+  else if (kind === "sheep") model = <SheepModel onBindHandles={handleBind} />;
+  if (!model) return null;
+
+  return (
+    <>
+      {model}
+      <group ref={fireRef} visible={false}>
+        <mesh
+          geometry={mobFireGeo}
+          material={mobFireMat}
+          position={[0, 0, 0.45]}
+        />
+        <mesh
+          geometry={mobFireGeo}
+          material={mobFireMat}
+          position={[0, 0, -0.45]}
+        />
+        <mesh
+          geometry={mobFireGeo}
+          material={mobFireMat}
+          position={[0.45, 0, 0]}
+          rotation={[0, Math.PI / 2, 0]}
+        />
+        <mesh
+          geometry={mobFireGeo}
+          material={mobFireMat}
+          position={[-0.45, 0, 0]}
+          rotation={[0, Math.PI / 2, 0]}
+        />
+      </group>
+    </>
+  );
 });
 
 export function MobManager({
@@ -210,6 +410,7 @@ export function MobManager({
   const [renderedMobs, setRenderedMobs] = useState<RenderedMob[]>([]);
   const [prevGenerating, setPrevGenerating] = useState(isGenerating);
   const handlesMapRef = useRef<Map<number, MobVisualHandles>>(new Map());
+  const fireGroupsRef = useRef<Map<number, THREE.Group>>(new Map());
   const spawnTimerRef = useRef(0);
 
   if (isGenerating !== prevGenerating) {
@@ -230,6 +431,17 @@ export function MobManager({
     [],
   );
 
+  const handleBindFire = useCallback(
+    (id: number, group: THREE.Group | null) => {
+      if (group) {
+        fireGroupsRef.current.set(id, group);
+      } else {
+        fireGroupsRef.current.delete(id);
+      }
+    },
+    [],
+  );
+
   const syncRenderedList = useCallback(() => {
     setRenderedMobs(mobStore.mobs.map((m) => ({ id: m.id, kind: m.kind })));
   }, []);
@@ -238,87 +450,183 @@ export function MobManager({
     if (!isGenerating) {
       mobStore.clear();
       handlesMapRef.current.clear();
+      fireGroupsRef.current.clear();
       spawnTimerRef.current = 0;
     }
   }, [isGenerating]);
 
-  const trySpawnNearPlayer = useCallback((): boolean => {
-    if (mobStore.mobs.length >= MAX_MOBS) return false;
+  const trySpawnNearPlayer = useCallback(
+    (camera: THREE.Camera): boolean => {
+      const globalCap = getGlobalMobCap();
+      const kind = pickMobKindForSpawn();
+      const spawnCfg = getMobDef(kind).spawn;
 
-    const cfg = getWorldConfig();
-    const maxAllowedDist = Math.max(
-      18,
-      Math.min(48, settingsStore.getFogEnd() - 12),
-    );
-    const minDist = Math.min(12, maxAllowedDist * 0.45);
-    const px = playerPosRef.current.x;
-    const py = playerPosRef.current.y;
-    const pz = playerPosRef.current.z;
+      // Не спавним «огрызки» группы: ждём места минимум на целое стадо (4+)
+      const roomLeft = globalCap - mobStore.mobs.length;
+      if (roomLeft < spawnCfg.minPack) return false;
 
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const angle = Math.random() * Math.PI * 2;
-      const dist = minDist + Math.random() * (maxAllowedDist - minDist);
-      const sx = px + Math.cos(angle) * dist;
-      const sz = pz + Math.sin(angle) * dist;
-
-      const gx = Math.round(sx / BLOCK_SIZE);
-      const gz = Math.round(sz / BLOCK_SIZE);
-      if (gx < 2 || gx >= cfg.mapSize - 2 || gz < 2 || gz >= cfg.mapSize - 2) {
-        continue;
-      }
-
-      const startScanY = Math.min(
-        cfg.maxY - 3,
-        Math.max(cfg.waterLevel + 20, getBlockY(py) + 22),
+      const cfg = getWorldConfig();
+      const maxChunks = Math.min(
+        10,
+        Math.max(2, settingsStore.renderDistance - 1),
+      );
+      const minChunks = Math.min(2.0, maxChunks * 0.55);
+      const minDist = minChunks * CHUNK_WORLD;
+      const maxDist = Math.max(
+        minDist + CHUNK_WORLD * 0.5,
+        Math.min(maxChunks * CHUNK_WORLD, settingsStore.getFogEnd() - 4),
       );
 
-      for (let gy = startScanY; gy >= cfg.waterLevel; gy--) {
-        const b = getGlobalBlock(gx, gy, gz);
-        if (b === -1) break;
-        if (b === BLOCK_AIR || isPlantBlock(b) || isTorchBlock(b)) continue;
+      const px = playerPosRef.current.x;
+      const py = playerPosRef.current.y;
+      const pz = playerPosRef.current.z;
 
-        if (b !== BLOCK_GRASS) break;
+      camera.getWorldDirection(tempCamDir);
+      const lookLen = Math.hypot(tempCamDir.x, tempCamDir.z);
+      const lookX = lookLen > 0.001 ? tempCamDir.x / lookLen : 0;
+      const lookZ = lookLen > 0.001 ? tempCamDir.z / lookLen : 0;
 
-        const above1 = getGlobalBlock(gx, gy + 1, gz);
-        const above2 = getGlobalBlock(gx, gy + 2, gz);
-        const isSpaceFree = (t: number) => t === BLOCK_AIR || isPlantBlock(t);
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = minDist + Math.random() * (maxDist - minDist);
+        const dirX = Math.cos(angle);
+        const dirZ = Math.sin(angle);
 
-        if (!isSpaceFree(above1) || !isSpaceFree(above2)) break;
+        // В первых 12 попытках стараемся спавнить сбоку или за спиной камеры
+        if (attempt < 12 && lookLen > 0.001) {
+          const dot = dirX * lookX + dirZ * lookZ;
+          if (dot > 0.35) continue;
+        }
 
-        const worldX = gx * BLOCK_SIZE;
-        const worldY = gy * BLOCK_SIZE;
-        const worldZ = gz * BLOCK_SIZE;
+        const anchorGx = Math.round((px + dirX * dist) / BLOCK_SIZE);
+        const anchorGz = Math.round((pz + dirZ * dist) / BLOCK_SIZE);
+        const anchorGy = findSurfaceGrassY(anchorGx, anchorGz, py, cfg);
+        if (anchorGy === null) continue;
 
-        if (mobStore.hasMobNear(worldX, worldZ, 2.5)) break;
+        const anchorWorldX = anchorGx * BLOCK_SIZE;
+        const anchorWorldZ = anchorGz * BLOCK_SIZE;
 
-        mobStore.spawn("pig", worldX, worldY, worldZ);
+        // Проверка сектора 4x4 чанка: кулдаун и лимит (1 стадо на сектор)
+        const sectorKey = packChunkKey(
+          Math.floor(anchorGx / SECTOR_SIZE_BLOCKS),
+          Math.floor(anchorGz / SECTOR_SIZE_BLOCKS),
+        );
+        if (mobStore.isSectorOnCooldown(sectorKey)) continue;
+        if (mobStore.countInSector(sectorKey) > 0) continue;
+        if (mobStore.countInRadius(anchorWorldX, anchorWorldZ, 114) > 0) {
+          continue;
+        }
+
+        // Целевой размер стада зависит от биома
+        const biome = getBiome(anchorGx, anchorGz);
+        const [rangeMin, rangeMax] = spawnCfg.biomePackRange[biome] ?? [
+          spawnCfg.minPack,
+          spawnCfg.maxPack,
+        ];
+        const minRequired = Math.max(spawnCfg.minPack, rangeMin);
+        const desiredCount = Math.min(
+          roomLeft,
+          minRequired +
+            Math.floor(Math.random() * (rangeMax - minRequired + 1)),
+        );
+        if (desiredCount < spawnCfg.minPack) continue;
+
+        // Собираем свободные точки травы вокруг якоря
+        const candidates: { x: number; y: number; z: number }[] = [
+          {
+            x: anchorWorldX,
+            y: anchorGy * BLOCK_SIZE,
+            z: anchorWorldZ,
+          },
+        ];
+
+        const packR = spawnCfg.packRadiusBlocks;
+        const maxChecks = desiredCount * 6;
+        for (
+          let c = 0;
+          c < maxChecks && candidates.length < desiredCount;
+          c++
+        ) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 1.5 + Math.random() * packR;
+          const cgx = Math.round(anchorGx + Math.cos(a) * r);
+          const cgz = Math.round(anchorGz + Math.sin(a) * r);
+          const cgy = findSurfaceGrassY(cgx, cgz, py, cfg);
+          if (cgy === null) continue;
+
+          const wx = cgx * BLOCK_SIZE;
+          const wz = cgz * BLOCK_SIZE;
+          if (mobStore.hasMobNear(wx, wz, 2.0)) continue;
+
+          let overlaps = false;
+          for (const prev of candidates) {
+            const dx = prev.x - wx;
+            const dz = prev.z - wz;
+            if (dx * dx + dz * dz < 2.0 * 2.0) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (overlaps) continue;
+
+          candidates.push({ x: wx, y: cgy * BLOCK_SIZE, z: wz });
+        }
+
+        // Жёсткое правило: если на этой поляне не помещается минимальное стадо — пропускаем точку целиком
+        if (candidates.length < spawnCfg.minPack) continue;
+
+        const herdId = mobStore.createHerdId();
+        for (const pos of candidates) {
+          mobStore.spawn(kind, pos.x, pos.y, pos.z, herdId, sectorKey);
+        }
         return true;
       }
-    }
-    return false;
-  }, [playerPosRef]);
+
+      return false;
+    },
+    [playerPosRef],
+  );
 
   useFrame((state, delta) => {
     if (isPaused || !isGenerating) return;
 
     const dt = Math.min(delta, 0.05);
     const cfg = getWorldConfig();
-    const despawnDist = Math.max(72, settingsStore.getFogEnd() + 12);
+    const despawnDist = Math.max(
+      CHUNK_WORLD * 5,
+      settingsStore.getFogEnd() + CHUNK_WORLD * 1.5,
+    );
     const despawnDistSq = despawnDist * despawnDist;
+
+    state.camera.getWorldDirection(tempCamDir);
+    const camLookLen = Math.hypot(tempCamDir.x, tempCamDir.z);
+    const camLookX = camLookLen > 0.001 ? tempCamDir.x / camLookLen : 0;
+    const camLookZ = camLookLen > 0.001 ? tempCamDir.z / camLookLen : 0;
+    const fogLodDist = Math.max(
+      CHUNK_WORLD * 5,
+      settingsStore.getFogEnd() * 0.9,
+    );
+    const fogLodDistSq = fogLodDist * fogLodDist;
 
     let listChanged = false;
 
-    // 1. Спавн новых животных вокруг игрока
+    // 1. Спавн новых стад (группами 4–10) вокруг игрока
     spawnTimerRef.current += dt;
-    const spawnInterval = mobStore.mobs.length < 5 ? 0.35 : 2.0;
+    const spawnInterval = mobStore.mobs.length === 0 ? 1.0 : 3.0;
     if (spawnTimerRef.current >= spawnInterval) {
       spawnTimerRef.current = 0;
-      if (trySpawnNearPlayer()) {
+      if (trySpawnNearPlayer(state.camera)) {
         listChanged = true;
       }
     }
 
-    // 2. Обновление AI, физики и анимаций каждого моба
+    // 2. Обновление общих материалов 1 раз за кадр + AI, физика и анимации мобов
+    if (mobStore.mobs.length > 0) {
+      updateAllSharedMobMaterialColors(
+        customFogUniforms.skyLightColor.value,
+        HURT_TINT,
+      );
+    }
     for (let i = mobStore.mobs.length - 1; i >= 0; i--) {
       const mob: MobEntity = mobStore.mobs[i];
       const def = getMobDef(mob.kind);
@@ -326,13 +634,57 @@ export function MobManager({
 
       const dxPlayer = mob.x - playerPosRef.current.x;
       const dzPlayer = mob.z - playerPosRef.current.z;
-      if (
-        dxPlayer * dxPlayer + dzPlayer * dzPlayer > despawnDistSq ||
-        mob.y < cfg.voidDespawnY
-      ) {
+      const playerDistSq = dxPlayer * dxPlayer + dzPlayer * dzPlayer;
+      if (playerDistSq > despawnDistSq || mob.y < cfg.voidDespawnY) {
         mobStore.mobs.splice(i, 1);
         listChanged = true;
         continue;
+      } // Отрастание шерсти у постриженной овцы через 2 минуты (120 сек)
+      if (mob.kind === "sheep" && mob.isSheared && mob.dyingTimer === 0) {
+        mob.woolRegrowTimer -= dt;
+        if (mob.woolRegrowTimer <= 0) {
+          mob.isSheared = false;
+          mob.woolRegrowTimer = 0;
+        }
+      }
+      // Курицы откладывают яйца раз в 5–10 минут (300–600 сек)
+      if (mob.kind === "chicken" && mob.dyingTimer === 0) {
+        mob.eggTimer -= dt;
+        if (mob.eggTimer <= 0) {
+          mob.eggTimer = 300 + Math.random() * 300;
+          gameEvents.emit("drop-item", {
+            blockType: ITEM_EGG,
+            count: 1,
+            pickupDelay: 0.25,
+            x: mob.x,
+            y: mob.y + 0.35,
+            z: mob.z,
+            vx: (Math.random() - 0.5) * 1.4,
+            vy: 2.2 + Math.random() * 0.8,
+            vz: (Math.random() - 0.5) * 1.4,
+          });
+        }
+      }
+      // AI LOD: только для мобов за спиной камеры (дальше 3 чанков) или у самого края тумана
+      const isOffscreenFar =
+        playerDistSq > AI_LOD_DIST_SQ &&
+        camLookLen > 0.001 &&
+        (dxPlayer * camLookX + dzPlayer * camLookZ) / Math.sqrt(playerDistSq) <
+          -0.1;
+
+      if (
+        (playerDistSq > fogLodDistSq || isOffscreenFar) &&
+        mob.hurtTimer === 0 &&
+        mob.panicTimer === 0 &&
+        mob.dyingTimer === 0 &&
+        mob.fireTimer === 0
+      ) {
+        mob.aiAccum += dt;
+        if (mob.aiAccum < AI_LOD_INTERVAL) {
+          continue;
+        }
+
+        mob.aiAccum = 0;
       }
 
       if (mob.hurtTimer > 0) {
@@ -342,6 +694,40 @@ export function MobManager({
       if (mob.dyingTimer > 0) {
         mob.dyingTimer += dt;
         if (mob.dyingTimer >= 0.85) {
+          const dropStack = (itemType: number, amount: number) => {
+            for (let p = 0; p < amount; p++) {
+              gameEvents.emit("drop-item", {
+                blockType: itemType,
+                count: 1,
+                pickupDelay: 0.05,
+                x: mob.x,
+                y: mob.y + 0.5,
+                z: mob.z,
+                vx: (Math.random() - 0.5) * 2.5,
+                vy: 3.2 + Math.random() * 1.3,
+                vz: (Math.random() - 0.5) * 2.5,
+              });
+            }
+          };
+
+          const diedOnFire = mob.fireTimer > 0;
+          if (mob.kind === "pig") {
+            dropStack(
+              diedOnFire ? ITEM_COOKED_PORK : ITEM_PORK,
+              1 + Math.floor(Math.random() * 3),
+            );
+          } else if (mob.kind === "cow") {
+            dropStack(ITEM_LEATHER, 1 + Math.floor(Math.random() * 3));
+            dropStack(
+              diedOnFire ? ITEM_COOKED_BEEF : ITEM_BEEF,
+              1 + Math.floor(Math.random() * 3),
+            );
+          } else if (mob.kind === "chicken") {
+            dropStack(ITEM_FEATHER, 1 + Math.floor(Math.random() * 2));
+            dropStack(diedOnFire ? ITEM_COOKED_CHICKEN : ITEM_RAW_CHICKEN, 1);
+          } else if (mob.kind === "sheep" && !mob.isSheared) {
+            dropStack(BLOCK_WOOL_WHITE, 1);
+          }
           mobStore.mobs.splice(i, 1);
           listChanged = true;
           continue;
@@ -362,7 +748,23 @@ export function MobManager({
             if (mob.moveState === "idle") {
               mob.moveState = "wander";
               mob.stateTimer = 2.0 + Math.random() * 3.0;
-              mob.targetYaw = Math.random() * Math.PI * 2;
+
+              const herdCenter =
+                mob.herdId > 0
+                  ? mobStore.getHerdCenter(mob.herdId, mob.id)
+                  : null;
+              if (herdCenter) {
+                const hdx = herdCenter.x - mob.x;
+                const hdz = herdCenter.z - mob.z;
+                if (hdx * hdx + hdz * hdz > HERD_COHESION_DIST_SQ) {
+                  mob.targetYaw =
+                    Math.atan2(hdx, hdz) + (Math.random() - 0.5) * 0.9;
+                } else {
+                  mob.targetYaw = Math.random() * Math.PI * 2;
+                }
+              } else {
+                mob.targetYaw = Math.random() * Math.PI * 2;
+              }
             } else {
               mob.moveState = "idle";
               mob.stateTimer = 2.0 + Math.random() * 3.5;
@@ -438,11 +840,49 @@ export function MobManager({
       );
       mob.inWater = waterState.inWater;
 
+      const mobInLava = isMobInLava(
+        mob.x,
+        mob.y,
+        mob.z,
+        halfW + 0.12,
+        def.height,
+      );
+      if (mob.dyingTimer === 0) {
+        if (mob.inWater && !mobInLava) {
+          mob.fireTimer = 0;
+          mob.fireDamageCooldown = 0;
+        } else if (
+          mobInLava ||
+          isMobInFire(mob.x, mob.y, mob.z, halfW + 0.18, def.height)
+        ) {
+          mob.fireTimer = mobInLava ? 5.0 : 4.0;
+        } else if (mob.fireTimer > 0) {
+          mob.fireTimer = Math.max(0, mob.fireTimer - dt);
+        }
+
+        if (mob.fireTimer > 0) {
+          mob.fireDamageCooldown -= dt;
+          if (mobInLava && mob.fireDamageCooldown > 0.5) {
+            mob.fireDamageCooldown = 0.5;
+          }
+          if (mob.fireDamageCooldown <= 0) {
+            mob.fireDamageCooldown = mobInLava ? 0.5 : 0.75;
+            mobStore.damageMob(mob.id, mobInLava ? 4 : 1, 0, 0, 0, true);
+          }
+        }
+      } else if (
+        mob.fireTimer === 0 &&
+        (mobInLava ||
+          isMobInFire(mob.x, mob.y, mob.z, halfW + 0.18, def.height))
+      ) {
+        mob.fireTimer = 1;
+      }
+
       const isPanicking = mob.panicTimer > 0 && mob.dyingTimer === 0;
       const isWalking = mob.dyingTimer === 0 && mob.moveState === "wander";
       const walkSpeed = isWalking
         ? (isPanicking ? def.panicSpeed : def.walkSpeed) *
-          (mob.inWater ? 0.55 : 1)
+          (mobInLava ? 0.4 : mob.inWater ? 0.55 : 1)
         : 0;
 
       const dirX = Math.sin(mob.yaw);
@@ -525,41 +965,53 @@ export function MobManager({
         mob.fallStartY = mob.y;
       } else {
         mob.vy -= MOB_GRAVITY * dt;
-        if (mob.vy < -45) mob.vy = -45;
+        const maxFall = mob.kind === "chicken" ? -4.5 : -45;
+        if (mob.vy < maxFall) mob.vy = maxFall;
       }
 
-      const groundY = getMobGroundY(mob.x, mob.z, mob.y, halfW);
-      let nextY = mob.y + mob.vy * dt;
-      const landed = mob.vy <= 0 && nextY <= groundY + 0.03;
+      const movedHoriz = mob.x !== prevX || mob.z !== prevZ;
+      if (
+        mob.isGrounded &&
+        mob.vy === 0 &&
+        !mob.inWater &&
+        !movedHoriz &&
+        isSupportedAtY(mob.x, mob.z, mob.y, halfW)
+      ) {
+        mob.fallStartY = mob.y;
+      } else {
+        const groundY = getMobGroundY(mob.x, mob.z, mob.y, halfW);
+        let nextY = mob.y + mob.vy * dt;
+        const landed = mob.vy <= 0 && nextY <= groundY + 0.03;
 
-      if (landed) {
-        nextY = groundY;
-        mob.vy = 0;
+        if (landed) {
+          nextY = groundY;
+          mob.vy = 0;
 
-        if (!mob.isGrounded && !mob.inWater && mob.fallStartY !== null) {
-          const fallenBlocks = (mob.fallStartY - groundY) / BLOCK_SIZE;
-          const fallDmg = Math.floor(fallenBlocks - 3);
-          if (fallDmg > 0) {
-            mobStore.damageMob(mob.id, fallDmg, 0, 0, 0, true);
+          if (!mob.isGrounded && !mob.inWater && mob.fallStartY !== null) {
+            const fallenBlocks = (mob.fallStartY - groundY) / BLOCK_SIZE;
+            const fallDmg = Math.floor(fallenBlocks - 3);
+            if (fallDmg > 0 && mob.kind !== "chicken") {
+              mobStore.damageMob(mob.id, fallDmg, 0, 0, 0, true);
+            }
+          }
+          mob.fallStartY = groundY;
+          mob.isGrounded = true;
+        } else {
+          if (
+            mob.vy > 0 &&
+            !canFitMobAt(mob.x, nextY, mob.z, halfW, def.height)
+          ) {
+            nextY = mob.y;
+            mob.vy = 0;
+          }
+          mob.isGrounded = false;
+          if (mob.fallStartY === null || nextY > mob.fallStartY) {
+            mob.fallStartY = nextY;
           }
         }
-        mob.fallStartY = groundY;
-        mob.isGrounded = true;
-      } else {
-        if (
-          mob.vy > 0 &&
-          !canFitMobAt(mob.x, nextY, mob.z, halfW, def.height)
-        ) {
-          nextY = mob.y;
-          mob.vy = 0;
-        }
-        mob.isGrounded = false;
-        if (mob.fallStartY === null || nextY > mob.fallStartY) {
-          mob.fallStartY = nextY;
-        }
-      }
 
-      mob.y = nextY;
+        mob.y = nextY;
+      }
 
       // Анимация шага ног пропорциональна пройденной дистанции
       const movedDist = Math.hypot(mob.x - prevX, mob.z - prevZ);
@@ -605,9 +1057,46 @@ export function MobManager({
         if (leg2) leg2.rotation.x = -legSwing;
         if (leg3) leg3.rotation.x = legSwing;
 
-        handles.material.color.copy(customFogUniforms.skyLightColor.value);
-        if (mob.hurtTimer > 0 || mob.dyingTimer > 0) {
-          handles.material.color.multiply(HURT_TINT);
+        const hurtNow = mob.hurtTimer > 0 || mob.dyingTimer > 0;
+        if (hurtNow !== Boolean(handles.isHurt)) {
+          handles.isHurt = hurtNow;
+          const targetBodyMat = hurtNow
+            ? handles.bodyMats.hurt
+            : handles.bodyMats.normal;
+          for (let m = 0; m < handles.bodyMeshes.length; m++) {
+            handles.bodyMeshes[m].material = targetBodyMat;
+          }
+          if (handles.furObjects && handles.furMats) {
+            const targetFurMat = hurtNow
+              ? handles.furMats.hurt
+              : handles.furMats.normal;
+            for (let f = 0; f < handles.furObjects.length; f++) {
+              const obj = handles.furObjects[f];
+              if (obj) obj.material = targetFurMat;
+            }
+          }
+        }
+
+        if (handles.furObjects) {
+          const showFur = !mob.isSheared;
+          for (let f = 0; f < handles.furObjects.length; f++) {
+            const obj = handles.furObjects[f];
+            if (obj) obj.visible = showFur;
+          }
+        }
+      }
+
+      const fireGroup = fireGroupsRef.current.get(mob.id);
+      if (fireGroup) {
+        const showFire = mob.fireTimer > 0 && mob.dyingTimer === 0;
+        fireGroup.visible = showFire;
+        if (showFire) {
+          fireGroup.position.set(mob.x, mob.y, mob.z);
+          fireGroup.scale.set(
+            def.width * 1.1,
+            def.height * 1.15,
+            def.width * 1.1,
+          );
         }
       }
     }
@@ -625,6 +1114,7 @@ export function MobManager({
           id={m.id}
           kind={m.kind}
           onBind={handleBindHandles}
+          onBindFire={handleBindFire}
         />
       ))}
     </group>

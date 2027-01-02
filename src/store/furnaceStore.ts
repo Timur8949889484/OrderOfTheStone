@@ -1,4 +1,6 @@
 import {
+  ITEM_BUCKET,
+  ITEM_LAVA_BUCKET,
   getFurnaceLitVariant,
   getMaxStackSize,
   isFurnaceBlock,
@@ -289,8 +291,12 @@ class FurnaceStore {
       if (f.burnTimeRemaining <= 0 && canOutput && f.fuel && f.fuel.count > 0) {
         const fuelTime = getFuelBurnTime(f.fuel.blockType);
         if (fuelTime > 0) {
-          f.fuel.count -= 1;
-          if (f.fuel.count <= 0) f.fuel = null;
+          if (f.fuel.blockType === ITEM_LAVA_BUCKET) {
+            f.fuel = { blockType: ITEM_BUCKET, count: 1 };
+          } else {
+            f.fuel.count -= 1;
+            if (f.fuel.count <= 0) f.fuel = null;
+          }
           f.burnTimeRemaining = fuelTime;
           f.burnTimeTotal = fuelTime;
           shouldNotifyUI = true;

@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { mobileControls } from "../../../utils/mobileControls";
+import { gameEvents } from "../../../utils/gameEvents";
 
 const euler = new THREE.Euler(0, 0, 0, "YXZ");
 const PI_2 = Math.PI / 2;
@@ -131,13 +132,14 @@ export function useMobileCamera(camera: THREE.Camera, isPaused: boolean) {
 
           const touchDuration = performance.now() - touchStartTime.current;
 
-          // Короткий тап без свайпа = установка блока
+          // Короткий тап без свайпа = установка/удар/использование
           if (
             !isSwiping.current &&
             !mobileControls.isMining &&
             touchDuration < 200
           ) {
             mobileControls.isBuilding = true;
+            gameEvents.emit("player-swing");
           }
 
           touchId.current = null;

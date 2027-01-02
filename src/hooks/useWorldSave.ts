@@ -84,7 +84,7 @@ export const useWorldSave = (currentWorld: World | null) => {
 
     const saveInterval = setInterval(() => {
       void saveWorldData();
-    }, 5000);
+    }, 25000);
 
     const handleBeforeUnload = () => {
       void saveWorldData();

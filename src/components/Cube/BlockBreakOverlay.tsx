@@ -33,6 +33,8 @@ export const BlockBreakOverlay = forwardRef<THREE.Group>((_, ref) => {
       <mesh position={[0, 0, -H]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[PLANE_SIZE, PLANE_SIZE]} />
       </mesh>
+      {/* 6: Точная сетка трещин для полублоков, ступенек, забора, ворот, сундуков, дверей, плит, кнопок и люков */}
+      <mesh visible={false} renderOrder={2} />
     </group>
   );
 });

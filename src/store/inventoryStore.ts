@@ -1,6 +1,10 @@
 import {
   ITEM_ARROW,
   ITEM_BOW,
+  ITEM_BUCKET,
+  ITEM_CARROT,
+  ITEM_FLINT_AND_STEEL,
+  ITEM_MILK_BUCKET,
   getArmorDef,
   getBlockDropId,
   getMaxStackSize,
@@ -96,6 +100,8 @@ class InventoryStore {
     if (!savedSlots || !savedSlots.some(Boolean)) {
       this.slots[0] = { blockType: ITEM_BOW, count: 1 };
       this.slots[1] = { blockType: ITEM_ARROW, count: 64 };
+      this.slots[2] = { blockType: ITEM_CARROT, count: 64 };
+      this.slots[3] = { blockType: ITEM_FLINT_AND_STEEL, count: 1 };
     }
 
     this.craftSize = 2;
@@ -138,6 +144,10 @@ class InventoryStore {
     for (let i = 0; i < this.craftSlots.length; i++) {
       const s = this.craftSlots[i];
       if (s) {
+        if (s.blockType === ITEM_MILK_BUCKET) {
+          this.craftSlots[i] = { blockType: ITEM_BUCKET, count: 1 };
+          continue;
+        }
         s.count -= 1;
         if (s.count <= 0) {
           this.craftSlots[i] = null;

@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { createMobMaterial, pigTexture } from "../../utils/materials";
-import { createMcBox, MC_PX, type MobVisualHandles } from "./mcModelUtils";
+import { pigTexture } from "../../utils/materials";
+import {
+  createMcBox,
+  getSharedMobMaterials,
+  MC_PX,
+  type MobVisualHandles,
+  mergeMcBoxes,
+} from "./mcModelUtils";
 
 interface PigModelProps {
   onBindHandles?: (handles: MobVisualHandles | null) => void;
@@ -9,13 +15,31 @@ interface PigModelProps {
 
 let cachedPigGeos: {
   body: THREE.BoxGeometry;
-  head: THREE.BoxGeometry;
-  snout: THREE.BoxGeometry;
+  head: THREE.BufferGeometry;
   leg: THREE.BoxGeometry;
 } | null = null;
 
 function getPigGeometries() {
   if (cachedPigGeos) return cachedPigGeos;
+
+  const headBox = createMcBox({
+    w: 8,
+    h: 8,
+    d: 8,
+    u: 0,
+    v: 0,
+    fallbackBottom: true,
+    offset: [0, 0, 4],
+  });
+  const snoutBox = createMcBox({
+    w: 4,
+    h: 3,
+    d: 1,
+    u: 16,
+    v: 16,
+    fallbackBottom: true,
+    offset: [0, -1.5, 8.51],
+  });
 
   cachedPigGeos = {
     body: createMcBox({
@@ -26,23 +50,7 @@ function getPigGeometries() {
       v: 8,
       rotateX: Math.PI / 2,
     }),
-    head: createMcBox({
-      w: 8,
-      h: 8,
-      d: 8,
-      u: 0,
-      v: 0,
-      fallbackBottom: true,
-      offset: [0, 0, 4],
-    }),
-    snout: createMcBox({
-      w: 4,
-      h: 3,
-      d: 1,
-      u: 16,
-      v: 16,
-      fallbackBottom: true,
-    }),
+    head: mergeMcBoxes([headBox, snoutBox]),
     leg: createMcBox({
       w: 3.9,
       h: 6,
@@ -59,7 +67,8 @@ function getPigGeometries() {
 
 export function PigModel({ onBindHandles }: PigModelProps) {
   const geos = useMemo(() => getPigGeometries(), []);
-  const material = useMemo(() => createMobMaterial(pigTexture), []);
+  const bodyMats = useMemo(() => getSharedMobMaterials("pig", pigTexture), []);
+  const material = bodyMats.normal;
 
   const rootRef = useRef<THREE.Group>(null);
   const bodyPivotRef = useRef<THREE.Group>(null);
@@ -67,19 +76,23 @@ export function PigModel({ onBindHandles }: PigModelProps) {
   const legRefs = useRef<(THREE.Mesh | null)[]>([null, null, null, null]);
 
   useEffect(() => {
+    const bodyMeshes: THREE.Mesh[] = [];
+    rootRef.current?.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) bodyMeshes.push(obj);
+    });
     onBindHandles?.({
       root: rootRef.current,
       bodyPivot: bodyPivotRef.current,
       head: headRef.current,
       legs: legRefs.current,
-      material,
+      bodyMeshes,
+      bodyMats,
     });
 
     return () => {
       onBindHandles?.(null);
-      material.dispose();
     };
-  }, [material, onBindHandles]);
+  }, [bodyMats, onBindHandles]);
 
   return (
     <group ref={rootRef} rotation-order="YXZ">
@@ -98,11 +111,6 @@ export function PigModel({ onBindHandles }: PigModelProps) {
           rotation-order="YXZ"
         >
           <mesh geometry={geos.head} material={material} />
-          <mesh
-            geometry={geos.snout}
-            material={material}
-            position={[0, -1.5 * MC_PX, 8.51 * MC_PX]}
-          />
         </group>
 
         {/* 4 ноги: [перед-право, перед-лево, зад-право, зад-лево] */}

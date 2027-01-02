@@ -29,6 +29,14 @@ export interface MobEntity {
   isGrounded: boolean;
   inWater: boolean;
   fallStartY: number | null;
+  herdId: number;
+  homeSectorKey: number;
+  aiAccum: number;
+  eggTimer: number;
+  isSheared: boolean;
+  woolRegrowTimer: number;
+  fireTimer: number;
+  fireDamageCooldown: number;
 }
 
 export interface MobRayHit {
@@ -82,12 +90,112 @@ function intersectRayAABB(
 class MobStore {
   public mobs: MobEntity[] = [];
   private nextId = 1;
+  private nextHerdId = 1;
+  private sectorCooldowns = new Map<number, number>();
 
   clear() {
     this.mobs = [];
+    this.sectorCooldowns.clear();
   }
 
-  spawn(kind: MobKind, x: number, y: number, z: number): MobEntity {
+  createHerdId(): number {
+    return this.nextHerdId++;
+  }
+
+  markSectorCooldown(sectorKey: number, durationMs = 180_000) {
+    this.sectorCooldowns.set(sectorKey, performance.now() + durationMs);
+  }
+
+  isSectorOnCooldown(sectorKey: number, now = performance.now()): boolean {
+    const until = this.sectorCooldowns.get(sectorKey);
+    if (until === undefined) return false;
+    if (now >= until) {
+      this.sectorCooldowns.delete(sectorKey);
+      return false;
+    }
+    return true;
+  }
+
+  countInSector(sectorKey: number): number {
+    let count = 0;
+    for (const m of this.mobs) {
+      if (m.homeSectorKey === sectorKey && m.dyingTimer === 0) count++;
+    }
+    return count;
+  }
+
+  countInRadius(x: number, z: number, radius: number): number {
+    const rSq = radius * radius;
+    let count = 0;
+    for (const m of this.mobs) {
+      if (m.dyingTimer > 0) continue;
+      const dx = m.x - x;
+      const dz = m.z - z;
+      if (dx * dx + dz * dz < rSq) count++;
+    }
+    return count;
+  }
+
+  // Центр своего стада (без создания массивов) для удержания животных вместе
+  getHerdCenter(
+    herdId: number,
+    excludeId: number,
+  ): { x: number; z: number; count: number } | null {
+    let sumX = 0;
+    let sumZ = 0;
+    let count = 0;
+    for (const m of this.mobs) {
+      if (m.id === excludeId || m.herdId !== herdId || m.dyingTimer > 0) {
+        continue;
+      }
+      sumX += m.x;
+      sumZ += m.z;
+      count++;
+    }
+    if (count === 0) return null;
+    return { x: sumX / count, z: sumZ / count, count };
+  }
+
+  triggerHerdPanic(
+    herdId: number,
+    sourceId: number,
+    originX: number,
+    originZ: number,
+    knockDirX: number,
+    knockDirZ: number,
+    radius = 16,
+  ) {
+    if (herdId === 0) return;
+    const rSq = radius * radius;
+    const baseAngle =
+      Math.hypot(knockDirX, knockDirZ) > 0.001
+        ? Math.atan2(knockDirX, knockDirZ)
+        : Math.random() * Math.PI * 2;
+
+    for (const m of this.mobs) {
+      if (m.id === sourceId || m.herdId !== herdId || m.dyingTimer > 0) {
+        continue;
+      }
+      const dx = m.x - originX;
+      const dz = m.z - originZ;
+      if (dx * dx + dz * dz <= rSq) {
+        m.panicTimer = 3.5 + Math.random() * 1.5;
+        m.moveState = "wander";
+        m.lookingAtPlayer = false;
+        m.targetYaw = baseAngle + (Math.random() - 0.5) * 1.4;
+        m.stateTimer = 0.6 + Math.random() * 0.7;
+      }
+    }
+  }
+
+  spawn(
+    kind: MobKind,
+    x: number,
+    y: number,
+    z: number,
+    herdId = 0,
+    homeSectorKey = 0,
+  ): MobEntity {
     const def = getMobDef(kind);
     const yaw = Math.random() * Math.PI * 2;
     const mob: MobEntity = {
@@ -118,6 +226,14 @@ class MobStore {
       isGrounded: false,
       inWater: false,
       fallStartY: null,
+      herdId,
+      homeSectorKey,
+      aiAccum: 0,
+      eggTimer: kind === "chicken" ? 300 + Math.random() * 300 : 0,
+      isSheared: false,
+      woolRegrowTimer: 0,
+      fireTimer: 0,
+      fireDamageCooldown: 0,
     };
     this.mobs.push(mob);
     return mob;
@@ -147,7 +263,7 @@ class MobStore {
     triggerPanic = true,
   ): boolean {
     const mob = this.mobs.find((m) => m.id === mobId);
-    if (!mob || mob.hp <= 0 || mob.dyingTimer > 0 || amount <= 0) return false;
+    if (!mob || mob.hp <= 0 || mob.dyingTimer > 0 || amount < 0) return false;
 
     mob.hp = Math.max(0, mob.hp - amount);
     mob.hurtTimer = 0.35;
@@ -163,6 +279,22 @@ class MobStore {
     if (mob.hp <= 0) {
       mob.dyingTimer = 0.001;
       mob.panicTimer = 0;
+      if (triggerPanic) {
+        this.triggerHerdPanic(
+          mob.herdId,
+          mob.id,
+          mob.x,
+          mob.z,
+          knockDirX,
+          knockDirZ,
+        );
+      }
+      if (
+        mob.homeSectorKey !== 0 &&
+        this.countInSector(mob.homeSectorKey) === 0
+      ) {
+        this.markSectorCooldown(mob.homeSectorKey);
+      }
     } else if (triggerPanic) {
       mob.panicTimer = 4.0;
       mob.moveState = "wander";
@@ -172,6 +304,14 @@ class MobStore {
           ? Math.atan2(knockDirX, knockDirZ) + (Math.random() - 0.5) * 0.7
           : Math.random() * Math.PI * 2;
       mob.stateTimer = 0.8 + Math.random() * 0.7;
+      this.triggerHerdPanic(
+        mob.herdId,
+        mob.id,
+        mob.x,
+        mob.z,
+        knockDirX,
+        knockDirZ,
+      );
     }
 
     return true;

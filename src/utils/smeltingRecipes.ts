@@ -19,8 +19,14 @@ import {
   ITEM_WOODEN_SWORD,
   BLOCK_SAND,
   BLOCK_GLASS,
+  ITEM_PORK,
+  ITEM_COOKED_PORK,
+  ITEM_BEEF,
+  ITEM_COOKED_BEEF,
+  ITEM_RAW_CHICKEN,
+  ITEM_COOKED_CHICKEN,
+  ITEM_LAVA_BUCKET,
 } from "./constants";
-
 // Время переплавки одного предмета (10 сек.)
 export const SMELT_TIME_SECONDS = 10;
 
@@ -32,10 +38,14 @@ export const SMELTING_RECIPES: Record<number, number> = {
   [BLOCK_GOLD_ORE]: ITEM_GOLD_INGOT,
   [BLOCK_DIAMOND_ORE]: ITEM_DIAMOND,
   [BLOCK_SAND]: BLOCK_GLASS,
+  [ITEM_PORK]: ITEM_COOKED_PORK,
+  [ITEM_BEEF]: ITEM_COOKED_BEEF,
+  [ITEM_RAW_CHICKEN]: ITEM_COOKED_CHICKEN,
 };
 
 // Таблица топлива: предмет -> длительность горения в секундах
 export const FUEL_BURN_TIMES: Record<number, number> = {
+  [ITEM_LAVA_BUCKET]: 160, // в 2 раза дольше угля (16 предметов)
   [ITEM_COAL]: 80, // 8 предметов
   [BLOCK_OAK_LOG]: 30, // 3 предмета
   [BLOCK_OAK_PLANKS]: 15, // 1.5 предмета

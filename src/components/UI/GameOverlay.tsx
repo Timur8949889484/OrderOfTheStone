@@ -6,6 +6,8 @@ import { Hotbar } from "./Hotbar/Hotbar";
 import { HealthBar } from "./HealthBar/HealthBar";
 import { useHealth } from "../../hooks/useHealth";
 import { ArmorBar } from "./ArmorBar/ArmorBar";
+import { gameEvents } from "../../utils/gameEvents";
+import { getFireLayer0DrawInfo } from "../../utils/materials";
 
 interface GameOverlayProps {
   showFPS: boolean;
@@ -34,9 +36,68 @@ export const GameOverlay = ({
   const joystickCenter = useRef({ x: 0, y: 0 });
   const touchId = useRef<number | null>(null);
   const [isUnderwater, setIsUnderwater] = useState(false);
+  const [isBurning, setIsBurning] = useState(false);
+  const fireCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const unsub = gameEvents.on("player-burning-change", ({ burning }) => {
+      setIsBurning(burning);
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isBurning) return;
+    let rafId = 0;
+    const draw = () => {
+      const canvas = fireCanvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext("2d");
+        const info = getFireLayer0DrawInfo();
+        if (ctx && info) {
+          ctx.imageSmoothingEnabled = false;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          const { image, frameSize, frame } = info;
+          const sy = frame * frameSize;
+          for (let i = 0; i < 4; i++) {
+            ctx.drawImage(
+              image,
+              0,
+              sy,
+              frameSize,
+              frameSize,
+              i * 16,
+              0,
+              16,
+              16,
+            );
+          }
+        }
+      }
+      rafId = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, [isBurning]);
 
   const { lastDamageTime, isDead } = useHealth();
   const damageOverlayRef = useRef<HTMLDivElement>(null);
+  const sleepOverlayRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const unsub = gameEvents.on("sleep-fade", ({ opacity }) => {
+      if (sleepOverlayRef.current) {
+        sleepOverlayRef.current.style.opacity = String(opacity);
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
 
   const isPlaying = !isPaused && !isDead && isGameStarted && !isMenuVisible;
 
@@ -163,6 +224,14 @@ export const GameOverlay = ({
   return (
     <>
       {isPlaying && isUnderwater && <div className="underwater-overlay" />}
+      {isPlaying && isBurning && (
+        <canvas
+          ref={fireCanvasRef}
+          width={64}
+          height={16}
+          className="fire-overlay"
+        />
+      )}
       {showFPS && (
         <div ref={fpsTextRef} className="fps-counter">
           FPS: ...
@@ -170,7 +239,10 @@ export const GameOverlay = ({
       )}
 
       {isGameStarted && !isMenuVisible && (
-        <div ref={damageOverlayRef} className="damage-overlay" />
+        <>
+          <div ref={sleepOverlayRef} className="sleep-overlay" />
+          <div ref={damageOverlayRef} className="damage-overlay" />
+        </>
       )}
 
       {isGameStarted && !isMenuVisible && !isInventoryOpen && !isDead && (

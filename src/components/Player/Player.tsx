@@ -1,6 +1,6 @@
 import { useEffect, useRef, useMemo, useCallback } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Edges } from "@react-three/drei";
+
 import * as THREE from "three";
 
 import { usePlayerPhysics } from "./hooks/usePlayerPhysics";
@@ -21,6 +21,7 @@ import { inventoryStore } from "../../store/inventoryStore";
 import { gameEvents } from "../../utils/gameEvents";
 import { resetBowState } from "../../utils/bowState";
 import { settingsStore } from "../../store/settingsStore";
+import { bedStore, getNextMorningTime } from "../../store/bedStore";
 
 interface PlayerProps {
   isPaused: boolean;
@@ -34,6 +35,7 @@ interface PlayerProps {
   worldId?: string;
   seed?: string;
   posRef: React.MutableRefObject<{ x: number; y: number; z: number }>;
+  timeRef: React.MutableRefObject<number>;
   onBlockBreak: (x: number, y: number, z: number, blockType?: number) => void;
   onBlockPlace: (x: number, y: number, z: number, blockType: number) => void;
   onMiningHit: (
@@ -46,7 +48,15 @@ interface PlayerProps {
     nz?: number,
   ) => void;
   onOpenInventory?: (craftSize?: 2 | 3) => void;
+  onOpenChat?: (initialText?: string) => void;
   onOpenFurnace?: (furnaceKey: string) => void;
+  onOpenChest?: (
+    chestKey: string,
+    isDouble: boolean,
+    x: number,
+    y: number,
+    z: number,
+  ) => void;
 }
 
 const EYE_HEIGHT = 2.4;
@@ -66,11 +76,14 @@ export function Player({
   worldId,
   seed,
   posRef,
+  timeRef,
   onBlockBreak,
   onBlockPlace,
   onMiningHit,
   onOpenInventory,
+  onOpenChat,
   onOpenFurnace,
+  onOpenChest,
 }: PlayerProps) {
   const { camera, scene } = useThree();
   const wasUnderwaterRef = useRef(false);
@@ -173,10 +186,10 @@ export function Player({
       controlsRef,
       setShowFPS,
       onOpenInventory,
+      onOpenChat,
       onDropActive: handleDropActive,
     });
-
-  const { updatePhysics } = usePlayerPhysics({
+  const { updatePhysics, stepSmoothOffset } = usePlayerPhysics({
     posRef,
     keysPressed,
     isPaused,
@@ -197,9 +210,11 @@ export function Player({
     onBlockPlace,
     onMiningHit,
     posRef,
+    timeRef,
     outlineMeshRef,
     onOpenCraftingTable: () => onOpenInventory?.(3),
     onOpenFurnace,
+    onOpenChest,
   });
   useMobileCamera(camera, isPaused);
 
@@ -216,6 +231,51 @@ export function Player({
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
     const now = performance.now();
+
+    if (bedStore.isSleeping && bedStore.sleepBed) {
+      bedStore.sleepElapsed += dt;
+      const t = bedStore.sleepElapsed;
+      const bed = bedStore.sleepBed;
+
+      // 0..1.8с плавное затемнение, ~1.85с смена на утро, 2.0..2.8с просветление
+      let opacity = 0;
+      if (t < 1.8) {
+        opacity = Math.min(1, t / 1.8);
+      } else if (t < 2.0) {
+        opacity = 1;
+        if (!bedStore.skippedNight) {
+          timeRef.current = getNextMorningTime(timeRef.current);
+          posRef.current = bedStore.getSafeStandPosNearBed(bed);
+          bedStore.skippedNight = true;
+        }
+      } else if (t < 2.8) {
+        opacity = Math.max(0, 1 - (t - 2.0) / 0.8);
+      } else {
+        gameEvents.emit("sleep-fade", { opacity: 0 });
+        bedStore.finishSleep();
+      }
+
+      if (bedStore.isSleeping) {
+        gameEvents.emit("sleep-fade", { opacity });
+        if (!bedStore.skippedNight) {
+          // Камера лежит на подушке и смотрит вдоль кровати чуть вверх
+          const dx = bed.facing === 3 ? 1 : bed.facing === 2 ? -1 : 0;
+          const dz = bed.facing === 0 ? 1 : bed.facing === 1 ? -1 : 0;
+          const bedTopY = (bed.headY - 1) * BLOCK_SIZE + (9 * BLOCK_SIZE) / 16;
+          camera.position.set(
+            bed.headX * BLOCK_SIZE,
+            bedTopY + 0.42,
+            bed.headZ * BLOCK_SIZE,
+          );
+          camera.lookAt(
+            bed.headX * BLOCK_SIZE - dx * 2.5,
+            bedTopY + 0.85,
+            bed.headZ * BLOCK_SIZE - dz * 2.5,
+          );
+          return;
+        }
+      }
+    }
 
     if (!isPaused && (document.pointerLockElement || IS_MOBILE)) {
       updateMining(dt, now, crackMeshRef);
@@ -236,7 +296,7 @@ export function Player({
 
     tempEyesPosition.set(
       posRef.current.x,
-      posRef.current.y + EYE_HEIGHT,
+      posRef.current.y + EYE_HEIGHT + stepSmoothOffset.current,
       posRef.current.z,
     );
     camera.getWorldDirection(tempBackVector);
@@ -290,8 +350,7 @@ export function Player({
     <>
       <mesh ref={playerMeshRef} visible={false}>
         <boxGeometry args={[BLOCK_SIZE, BLOCK_SIZE * 2, BLOCK_SIZE]} />
-        <meshStandardMaterial color="#e53935" />
-        <Edges color="rgba(0, 0, 0, 0.3)" lineWidth={2} />
+        <meshBasicMaterial color="#e53935" />
       </mesh>
 
       <BlockBreakOverlay ref={crackMeshRef} />

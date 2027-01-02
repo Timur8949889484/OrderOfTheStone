@@ -1,7 +1,22 @@
-// src/utils/chunkWorkerManager.ts
 import { getActiveWorldSize, type WorldSize } from "./worldConfig";
+import { IS_MOBILE } from "./constants";
+import { packChunkKey } from "./coordKey";
+
 const hardwareThreads = navigator.hardwareConcurrency || 4;
-const NUM_WORKERS = Math.max(1, hardwareThreads - 1);
+const NUM_WORKERS = Math.max(
+  1,
+  Math.min(IS_MOBILE ? 1 : 8, hardwareThreads - 1),
+);
+
+export interface ChunkBandData {
+  band: number;
+  pos: ArrayBuffer;
+  uv: ArrayBuffer;
+  col: ArrayBuffer;
+  light?: ArrayBuffer;
+  layer?: ArrayBuffer;
+  ind: ArrayBuffer;
+}
 
 export interface ChunkWorkerResponse {
   chunkX: number;
@@ -9,25 +24,36 @@ export interface ChunkWorkerResponse {
   requestId?: number;
   type?: string;
   blockTypeMap?: ArrayBuffer;
-  geometry?: {
+  blockMapMaxY?: number;
+  geometryBands?: ChunkBandData[];
+  cutoutBands?: ChunkBandData[];
+  visMasks?: ArrayBuffer;
+  plantGeometry?: {
     pos: ArrayBuffer;
-    norm: ArrayBuffer;
     uv: ArrayBuffer;
     col: ArrayBuffer;
     light?: ArrayBuffer;
-    ind: ArrayBuffer;
-  };
-  cutoutGeometry?: {
-    pos: ArrayBuffer;
-    norm: ArrayBuffer;
-    uv: ArrayBuffer;
-    col: ArrayBuffer;
-    light?: ArrayBuffer;
+    layer?: ArrayBuffer;
     ind: ArrayBuffer;
   };
   waterGeometry?: {
     pos: ArrayBuffer;
-    norm: ArrayBuffer;
+    uv: ArrayBuffer;
+    col: ArrayBuffer;
+    light?: ArrayBuffer;
+    layer?: ArrayBuffer;
+    ind: ArrayBuffer;
+  };
+  fireGeometry?: {
+    pos: ArrayBuffer;
+    uv: ArrayBuffer;
+    col: ArrayBuffer;
+    light?: ArrayBuffer;
+    layer?: ArrayBuffer;
+    ind: ArrayBuffer;
+  };
+  lavaGeometry?: {
+    pos: ArrayBuffer;
     uv: ArrayBuffer;
     col: ArrayBuffer;
     light?: ArrayBuffer;
@@ -39,7 +65,7 @@ type ChunkCallback = (data: ChunkWorkerResponse) => void;
 type Priority = "high" | "normal";
 
 interface QueuedChunkTask {
-  key: string;
+  key: number;
   chunkX: number;
   chunkZ: number;
   chunkSize: number;
@@ -49,16 +75,20 @@ interface QueuedChunkTask {
   requestId: number;
   priority: Priority;
 }
+let ironBarsMask: Uint8Array | null = null;
 
+export function setIronBarsMask(mask: Uint8Array) {
+  ironBarsMask = mask;
+}
 const workers: Worker[] = [];
 const workerBusy: boolean[] = [];
-const lastWorkerForChunk = new Map<string, number>();
-const listeners = new Map<string, ChunkCallback>();
-const latestRequestIds = new Map<string, number>();
+const lastWorkerForChunk = new Map<number, number>();
+const listeners = new Map<number, ChunkCallback>();
+const latestRequestIds = new Map<number, number>();
 const pendingQueue: QueuedChunkTask[] = [];
 let globalRequestId = 0;
 
-function pickFreeWorker(chunkKey: string): number {
+function pickFreeWorker(chunkKey: number): number {
   const preferred = lastWorkerForChunk.get(chunkKey);
   if (preferred !== undefined && !workerBusy[preferred]) {
     return preferred;
@@ -85,6 +115,7 @@ function dispatchNext() {
       worldSize: nextTask.worldSize,
       modifiedBlocksBuffer: nextTask.modifiedBlocksBuffer,
       requestId: nextTask.requestId,
+      ironBarsMask,
     });
   }
 }
@@ -104,7 +135,7 @@ for (let i = 0; i < NUM_WORKERS; i++) {
 
     workerBusy[i] = false;
 
-    const key = `${payload.chunkX},${payload.chunkZ}`;
+    const key = packChunkKey(payload.chunkX, payload.chunkZ);
     lastWorkerForChunk.set(key, i);
 
     if (payload.requestId === latestRequestIds.get(key)) {
@@ -137,7 +168,7 @@ export const requestChunkData = (
   priority: Priority = "normal",
   worldSize: WorldSize = getActiveWorldSize(),
 ) => {
-  const key = `${chunkX},${chunkZ}`;
+  const key = packChunkKey(chunkX, chunkZ);
   const requestId = ++globalRequestId;
   listeners.set(key, onData);
   latestRequestIds.set(key, requestId);
@@ -174,9 +205,10 @@ export const requestChunkData = (
 };
 
 export const removeChunkListener = (chunkX: number, chunkZ: number) => {
-  const key = `${chunkX},${chunkZ}`;
+  const key = packChunkKey(chunkX, chunkZ);
   listeners.delete(key);
   latestRequestIds.delete(key);
+  lastWorkerForChunk.delete(key);
 
   const idx = pendingQueue.findIndex((t) => t.key === key);
   if (idx !== -1) {

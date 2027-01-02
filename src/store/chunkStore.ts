@@ -1,7 +1,13 @@
 import { CHUNK_SIZE } from "../utils/constants";
+import { packChunkKey } from "../utils/coordKey";
 import { blockStore } from "./blockStore";
 
-export const chunkDataStore = new Map<string, Uint8Array>();
+export interface StoredChunkData {
+  blocks: Uint16Array;
+  maxY: number;
+}
+
+export const chunkDataStore = new Map<number, StoredChunkData>();
 
 const SLICE = CHUNK_SIZE * CHUNK_SIZE;
 let minY = -31;
@@ -12,7 +18,7 @@ export function setChunkStoreBounds(nextMinY: number, nextMaxY: number) {
   maxY = nextMaxY;
 }
 
-let lastChunkKey = "";
+let lastChunkKey = -1;
 let lastChunkX = -999999;
 let lastChunkZ = -999999;
 
@@ -32,23 +38,23 @@ export function getGlobalBlock(
   const chunkX = Math.floor(wx / CHUNK_SIZE);
   const chunkZ = Math.floor(wz / CHUNK_SIZE);
 
-  let chunkMap;
+  let chunkData: StoredChunkData | undefined;
   if (chunkX === lastChunkX && chunkZ === lastChunkZ) {
-    chunkMap = chunkDataStore.get(lastChunkKey);
+    chunkData = chunkDataStore.get(lastChunkKey);
   } else {
-    lastChunkKey = `${chunkX},${chunkZ}`;
+    lastChunkKey = packChunkKey(chunkX, chunkZ);
     lastChunkX = chunkX;
     lastChunkZ = chunkZ;
-    chunkMap = chunkDataStore.get(lastChunkKey);
+    chunkData = chunkDataStore.get(lastChunkKey);
   }
 
-  if (!chunkMap) return -1;
+  if (!chunkData) return -1;
 
   const lx = wx - chunkX * CHUNK_SIZE;
   const lz = wz - chunkZ * CHUNK_SIZE;
 
-  if (wy < minY || wy > maxY) return 0;
+  if (wy < minY || wy > maxY || wy > chunkData.maxY) return 0;
 
   const idx = lx + lz * CHUNK_SIZE + (wy - minY) * SLICE;
-  return chunkMap[idx] || 0;
+  return chunkData.blocks[idx] || 0;
 }

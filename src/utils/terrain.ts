@@ -11,9 +11,11 @@ import {
   BLOCK_IRON_ORE,
   BLOCK_GOLD_ORE,
   BLOCK_DIAMOND_ORE,
+  BLOCK_GRAVEL,
   BLOCK_ROSE,
   BLOCK_SHORT_GRASS,
   BLOCK_TALL_GRASS,
+  BLOCK_LAVA,
 } from "./constants";
 import {
   getActiveWorldSize,
@@ -21,6 +23,7 @@ import {
   setActiveWorldSize,
   type WorldSize,
 } from "./worldConfig";
+import { pack2DKey } from "./coordKey";
 
 let currentWorldSeed = "default_seed";
 let currentWorldSize: WorldSize = "medium";
@@ -32,11 +35,11 @@ let waterDetailNoise = createNoise2D();
 let caveNoiseA = createNoise3D();
 let caveNoiseB = createNoise3D();
 let cavernNoise = createNoise3D();
-let coalNoise = createNoise3D();
-let ironNoise = createNoise3D();
-let goldNoise = createNoise3D();
-let diamondNoise = createNoise3D();
-const heightCache = new Map<string, number>();
+
+const HEIGHT_CHUNK_SIZE = 16;
+const MAX_HEIGHT_CHUNKS = 1500;
+const HEIGHT_UNSET = -32768;
+const heightChunkCache = new Map<number, Int16Array>();
 
 interface LakeData {
   cx: number;
@@ -45,7 +48,7 @@ interface LakeData {
   depth: number;
 }
 const LAKE_CELL_SIZE = 200;
-const lakeCache = new Map<string, LakeData | null>();
+const lakeCache = new Map<number, LakeData | null>();
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -78,15 +81,14 @@ export function initTerrainSeed(seed: string, worldSize?: WorldSize) {
   caveNoiseA = createNoise3D(alea(`${seed}_cave_a`));
   caveNoiseB = createNoise3D(alea(`${seed}_cave_b`));
   cavernNoise = createNoise3D(alea(`${seed}_cavern`));
-  coalNoise = createNoise3D(alea(`${seed}_coal`));
-  ironNoise = createNoise3D(alea(`${seed}_iron`));
-  goldNoise = createNoise3D(alea(`${seed}_gold`));
-  diamondNoise = createNoise3D(alea(`${seed}_diamond`));
 
-  heightCache.clear();
+  heightChunkCache.clear();
   lakeCache.clear();
+  lavaLakeCache.clear();
   burrowCache.clear();
   yggCache.clear();
+  sugarCaneCache.clear();
+  treeCellCache.clear();
 }
 
 function getBaseLandHeight(worldX: number, worldZ: number): number {
@@ -101,9 +103,9 @@ function getBaseLandHeight(worldX: number, worldZ: number): number {
 }
 
 function getLakeInCell(cellX: number, cellZ: number): LakeData | null {
-  const key = `${cellX}_${cellZ}`;
+  if (lakeCache.size > 4000) lakeCache.clear();
+  const key = pack2DKey(cellX, cellZ);
   if (lakeCache.has(key)) return lakeCache.get(key)!;
-
   const cfg = getWorldConfig();
   const cellSize = Math.round(LAKE_CELL_SIZE * cfg.landScaleXZ);
   const prng = alea(`${currentWorldSeed}_lake_${cellX}_${cellZ}`);
@@ -135,11 +137,25 @@ function getLakeInCell(cellX: number, cellZ: number): LakeData | null {
 }
 
 export function getSurfaceHeight(worldX: number, worldZ: number): number {
-  if (heightCache.size > 40000) {
-    heightCache.clear();
+  const wx = Math.floor(worldX);
+  const wz = Math.floor(worldZ);
+  const hCx = wx >> 4;
+  const hCz = wz >> 4;
+  const hKey = pack2DKey(hCx, hCz);
+  const hIdx = (wx & 15) | ((wz & 15) << 4);
+  let hChunk = heightChunkCache.get(hKey);
+  if (hChunk) {
+    const cachedH = hChunk[hIdx];
+    if (cachedH !== HEIGHT_UNSET) return cachedH;
+  } else {
+    if (heightChunkCache.size >= MAX_HEIGHT_CHUNKS) {
+      const oldestKey = heightChunkCache.keys().next().value;
+      if (oldestKey !== undefined) heightChunkCache.delete(oldestKey);
+    }
+    hChunk = new Int16Array(HEIGHT_CHUNK_SIZE * HEIGHT_CHUNK_SIZE);
+    hChunk.fill(HEIGHT_UNSET);
+    heightChunkCache.set(hKey, hChunk);
   }
-  const cacheKey = `${Math.floor(worldX)}_${Math.floor(worldZ)}`;
-  if (heightCache.has(cacheKey)) return heightCache.get(cacheKey)!;
 
   const cfg = getWorldConfig();
   const sx = worldX / cfg.landScaleXZ;
@@ -227,7 +243,7 @@ export function getSurfaceHeight(worldX: number, worldZ: number): number {
   const bottomStoneY = getBottomStoneY();
   const height = Math.max(bottomStoneY + 4, Math.floor(h));
 
-  heightCache.set(cacheKey, height);
+  hChunk[hIdx] = height;
   return height;
 }
 
@@ -283,6 +299,34 @@ export function isSandSurface(
   return sNoise > -0.65;
 }
 
+export function isGravelSurface(
+  worldX: number,
+  worldZ: number,
+  surfaceY: number,
+): boolean {
+  const cfg = getWorldConfig();
+  if (surfaceY > cfg.waterLevel) return false;
+
+  const sx = worldX / cfg.landScaleXZ;
+  const sz = worldZ / cfg.landScaleXZ;
+  const gNoise = noise2D(sx * 0.055 + 1700, sz * 0.055 - 1700);
+  if (gNoise <= 0.45) return false;
+
+  // Дно реки/озера — можно сразу
+  if (surfaceY < cfg.waterLevel) return true;
+
+  // На уровне берега — строго если вода есть рядом (в пределах 2 блоков)
+  for (let dx = -2; dx <= 2; dx += 2) {
+    for (let dz = -2; dz <= 2; dz += 2) {
+      if (dx === 0 && dz === 0) continue;
+      if (getSurfaceHeight(worldX + dx, worldZ + dz) < cfg.waterLevel) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function isCaveAt(
   wx: number,
   wy: number,
@@ -292,52 +336,206 @@ export function isCaveAt(
   const cfg = getWorldConfig();
   const bottomStoneY = cfg.minY;
 
-  if (wy <= bottomStoneY || wy >= surfaceY - 2) return false;
-  if (surfaceY < cfg.waterLevel && wy >= surfaceY - 3) return false;
+  if (wy <= bottomStoneY || wy >= surfaceY - 3) return false;
+  if (surfaceY < cfg.waterLevel && wy >= surfaceY - 4) return false;
 
   const sx = wx / cfg.landScaleXZ;
   const sy = wy / cfg.landHeightScale;
   const sz = wz / cfg.landScaleXZ;
 
-  if (wy <= surfaceY - 4) {
-    const cavern = cavernNoise(sx * 0.019, sy * 0.028, sz * 0.019);
-    if (cavern > 0.53) return true;
+  // Крупные подземные пещеры и залы
+  if (wy <= surfaceY - 7) {
+    const cavern = cavernNoise(sx * 0.018, sy * 0.026, sz * 0.018);
+    if (cavern > 0.44) return true;
   }
 
-  const n1 = caveNoiseA(sx * 0.025, sy * 0.036, sz * 0.025);
+  // Длинные связные туннели (не схлопываются в тупики)
+  const n1 = caveNoiseA(sx * 0.022, sy * 0.026, sz * 0.022);
   const n1Sq = n1 * n1;
-  if (n1Sq >= 0.017) return false;
+  if (n1Sq < 0.038) {
+    const n2 = caveNoiseB(sx * 0.022, sy * 0.026, sz * 0.022);
+    if (n1Sq + n2 * n2 < 0.038) return true;
+  }
 
-  const n2 = caveNoiseB(sx * 0.025, sy * 0.036, sz * 0.025);
-  return n1Sq + n2 * n2 < 0.017;
+  return false;
 }
 
-export function getStoneOrOre(wx: number, wy: number, wz: number): number {
-  const diamond = diamondNoise(
-    wx * 0.14 + 900,
-    wy * 0.14 - 400,
-    wz * 0.14 + 900,
+export function sampleCavernNoise(wx: number, wy: number, wz: number): number {
+  const cfg = getWorldConfig();
+  return cavernNoise(
+    (wx / cfg.landScaleXZ) * 0.018,
+    (wy / cfg.landHeightScale) * 0.026,
+    (wz / cfg.landScaleXZ) * 0.018,
   );
-  if (diamond > 0.54) return BLOCK_DIAMOND_ORE;
-
-  const gold = goldNoise(wx * 0.14 - 800, wy * 0.14 + 300, wz * 0.14 + 400);
-  if (gold > 0.52) return BLOCK_GOLD_ORE;
-
-  const iron = ironNoise(wx * 0.15 - 500, wy * 0.15 + 200, wz * 0.15 - 500);
-  if (iron > 0.5) return BLOCK_IRON_ORE;
-
-  const coal = coalNoise(wx * 0.15 + 300, wy * 0.15, wz * 0.15 + 300);
-  if (coal > 0.48) return BLOCK_COAL_ORE;
-
-  return BLOCK_STONE;
 }
 
+export function sampleCaveTunnelA(wx: number, wy: number, wz: number): number {
+  const cfg = getWorldConfig();
+  return caveNoiseA(
+    (wx / cfg.landScaleXZ) * 0.022,
+    (wy / cfg.landHeightScale) * 0.026,
+    (wz / cfg.landScaleXZ) * 0.022,
+  );
+}
+
+export function sampleCaveTunnelB(wx: number, wy: number, wz: number): number {
+  const cfg = getWorldConfig();
+  return caveNoiseB(
+    (wx / cfg.landScaleXZ) * 0.022,
+    (wy / cfg.landHeightScale) * 0.026,
+    (wz / cfg.landScaleXZ) * 0.022,
+  );
+}
+
+interface OreVeinSpec {
+  blockType: number;
+  count: number;
+  minSize: number;
+  maxSize: number;
+  minOffsetFromBottom: number;
+  maxFraction: number;
+}
+
+const ORE_VEIN_SPECS: readonly OreVeinSpec[] = [
+  {
+    blockType: BLOCK_GRAVEL,
+    count: 4,
+    minSize: 5,
+    maxSize: 9,
+    minOffsetFromBottom: 1,
+    maxFraction: 1.0,
+  },
+  {
+    blockType: BLOCK_COAL_ORE,
+    count: 14,
+    minSize: 4,
+    maxSize: 9,
+    minOffsetFromBottom: 1,
+    maxFraction: 1.0,
+  },
+  {
+    blockType: BLOCK_IRON_ORE,
+    count: 11,
+    minSize: 3,
+    maxSize: 7,
+    minOffsetFromBottom: 1,
+    maxFraction: 0.95,
+  },
+  {
+    blockType: BLOCK_GOLD_ORE,
+    count: 5,
+    minSize: 3,
+    maxSize: 5,
+    minOffsetFromBottom: 1,
+    maxFraction: 0.72,
+  },
+  {
+    blockType: BLOCK_DIAMOND_ORE,
+    count: 3,
+    minSize: 2,
+    maxSize: 4,
+    minOffsetFromBottom: 1,
+    maxFraction: 0.45,
+  },
+];
+
+function hashChunkSeed(cx: number, cz: number, salt: number): number {
+  let h =
+    seedHash ^
+    Math.imul(cx, 374761393) ^
+    Math.imul(cz, 668265263) ^
+    Math.imul(salt, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+export function populateChunkOres(
+  rawBlocks: Uint16Array,
+  rcx: number,
+  rcz: number,
+  chunkSize: number,
+  minY: number,
+  maxY: number,
+  highestSolidY: number,
+) {
+  const rawSlice = chunkSize * chunkSize;
+  const maxStoneY = Math.min(maxY, highestSolidY);
+  const stoneSpan = maxStoneY - minY;
+  if (stoneSpan < 3) return;
+
+  const densityScale = Math.max(0.8, Math.min(2.2, stoneSpan / 35));
+  let state = hashChunkSeed(rcx, rcz, 7919);
+  const rand = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  for (let s = 0; s < ORE_VEIN_SPECS.length; s++) {
+    const spec = ORE_VEIN_SPECS[s];
+    const count = Math.max(1, Math.round(spec.count * densityScale));
+    const loY = minY + spec.minOffsetFromBottom;
+    const hiY = Math.max(loY, minY + Math.floor(stoneSpan * spec.maxFraction));
+    const ySpan = Math.max(1, hiY - loY + 1);
+
+    for (let v = 0; v < count; v++) {
+      let lx = rand() * chunkSize;
+      let ly = loY + Math.floor(rand() * ySpan);
+      let lz = rand() * chunkSize;
+      const len =
+        spec.minSize + Math.floor(rand() * (spec.maxSize - spec.minSize + 1));
+      const dx = (rand() - 0.5) * 1.4;
+      const dy = (rand() - 0.5) * 1.1;
+      const dz = (rand() - 0.5) * 1.4;
+
+      for (let step = 0; step < len; step++) {
+        const bx = Math.floor(lx);
+        const by = Math.round(ly);
+        const bz = Math.floor(lz);
+        if (
+          bx >= 0 &&
+          bx < chunkSize &&
+          bz >= 0 &&
+          bz < chunkSize &&
+          by > minY &&
+          by <= maxStoneY
+        ) {
+          const idx = bx + bz * chunkSize + (by - minY) * rawSlice;
+          if (rawBlocks[idx] === BLOCK_STONE) {
+            rawBlocks[idx] = spec.blockType;
+          }
+        }
+        if ((step & 1) === 0) {
+          const ox = bx + (rand() < 0.5 ? 1 : -1);
+          const oy = by + (rand() < 0.5 ? 1 : 0);
+          const oz = bz + (rand() < 0.5 ? 1 : -1);
+          if (
+            ox >= 0 &&
+            ox < chunkSize &&
+            oz >= 0 &&
+            oz < chunkSize &&
+            oy > minY &&
+            oy <= maxStoneY
+          ) {
+            const idx2 = ox + oz * chunkSize + (oy - minY) * rawSlice;
+            if (rawBlocks[idx2] === BLOCK_STONE) {
+              rawBlocks[idx2] = spec.blockType;
+            }
+          }
+        }
+        lx += dx + (rand() - 0.5) * 0.6;
+        ly += dy + (rand() - 0.5) * 0.6;
+        lz += dz + (rand() - 0.5) * 0.6;
+      }
+    }
+  }
+}
 // ==========================================
 // ГЕНЕРАТОР ПЕЩЕРНЫХ ВХОДОВ ("НОРЫ")
 // ==========================================
 const BURROW_CELL_SIZE = 56;
-const BURROW_LENGTH = 18;
-const BURROW_SLOPE = 0.72;
+const BURROW_SLOPE = 0.68;
 
 interface BurrowData {
   sx: number;
@@ -345,69 +543,97 @@ interface BurrowData {
   sz: number;
   dirX: number;
   dirZ: number;
+  length: number;
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
 }
 
-const burrowCache = new Map<string, BurrowData | null>();
+const burrowCache = new Map<number, BurrowData | null>();
 
 function getBurrowInCell(cellX: number, cellZ: number): BurrowData | null {
-  const key = `${cellX}_${cellZ}`;
+  if (burrowCache.size > 4000) burrowCache.clear();
+  const key = pack2DKey(cellX, cellZ);
   if (burrowCache.has(key)) return burrowCache.get(key)!;
 
   const prng = alea(`${currentWorldSeed}_burrow_${cellX}_${cellZ}`);
 
-  if (prng() > 0.55) {
+  if (prng() > 0.65) {
     burrowCache.set(key, null);
     return null;
   }
 
-  const sx = cellX * BURROW_CELL_SIZE + Math.floor(prng() * BURROW_CELL_SIZE);
-  const sz = cellZ * BURROW_CELL_SIZE + Math.floor(prng() * BURROW_CELL_SIZE);
-  const sy = getSurfaceHeight(sx, sz);
+  const cfg = getWorldConfig();
+  const bottomStoneY = cfg.minY;
 
-  if (sy <= getWorldConfig().waterLevel || isSandSurface(sx, sz, sy)) {
-    burrowCache.set(key, null);
-    return null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const sx = cellX * BURROW_CELL_SIZE + Math.floor(prng() * BURROW_CELL_SIZE);
+    const sz = cellZ * BURROW_CELL_SIZE + Math.floor(prng() * BURROW_CELL_SIZE);
+    const sy = getSurfaceHeight(sx, sz);
+
+    if (
+      sy <= cfg.waterLevel + 1 ||
+      isSandSurface(sx, sz, sy) ||
+      isNearSurfaceLavaPool(sx, sz)
+    ) {
+      continue;
+    }
+
+    const baseAngle = prng() * Math.PI * 2;
+    let bestDirX = 0;
+    let bestDirZ = 0;
+    let bestLength = 0;
+
+    // Ищем направление, которое гарантированно выведет вход в реальную пещеру
+    for (let k = 0; k < 8 && bestLength === 0; k++) {
+      const angle = baseAngle + (k * Math.PI) / 4;
+      const dx = Math.cos(angle);
+      const dz = Math.sin(angle);
+
+      for (let dist = 10; dist <= 42; dist += 2) {
+        const wx = Math.round(sx + dx * dist);
+        const wz = Math.round(sz + dz * dist);
+        const wy = Math.round(sy - dist * BURROW_SLOPE);
+        if (wy <= bottomStoneY + 2) break;
+
+        const targetSurf = getSurfaceHeight(wx, wz);
+        if (
+          isCaveAt(wx, wy, wz, targetSurf) ||
+          isCaveAt(wx, wy - 1, wz, targetSurf)
+        ) {
+          bestDirX = dx;
+          bestDirZ = dz;
+          bestLength = dist + 3;
+          break;
+        }
+      }
+    }
+
+    if (bestLength > 0) {
+      const ex = sx + bestDirX * bestLength;
+      const ez = sz + bestDirZ * bestLength;
+      const pad = 5;
+
+      const data: BurrowData = {
+        sx,
+        sy,
+        sz,
+        dirX: bestDirX,
+        dirZ: bestDirZ,
+        length: bestLength,
+        minX: Math.min(sx, ex) - pad,
+        maxX: Math.max(sx, ex) + pad,
+        minZ: Math.min(sz, ez) - pad,
+        maxZ: Math.max(sz, ez) + pad,
+      };
+      burrowCache.set(key, data);
+      return data;
+    }
   }
 
-  const angle = prng() * Math.PI * 2;
-  let dirX = Math.cos(angle);
-  let dirZ = Math.sin(angle);
-
-  const hAhead = getSurfaceHeight(
-    Math.round(sx + dirX * 5),
-    Math.round(sz + dirZ * 5),
-  );
-  const hBehind = getSurfaceHeight(
-    Math.round(sx - dirX * 5),
-    Math.round(sz - dirZ * 5),
-  );
-  if (hBehind > hAhead) {
-    dirX = -dirX;
-    dirZ = -dirZ;
-  }
-
-  const ex = sx + dirX * BURROW_LENGTH;
-  const ez = sz + dirZ * BURROW_LENGTH;
-  const pad = 5;
-
-  const data: BurrowData = {
-    sx,
-    sy,
-    sz,
-    dirX,
-    dirZ,
-    minX: Math.min(sx, ex) - pad,
-    maxX: Math.max(sx, ex) + pad,
-    minZ: Math.min(sz, ez) - pad,
-    maxZ: Math.max(sz, ez) + pad,
-  };
-
-  burrowCache.set(key, data);
-  return data;
+  burrowCache.set(key, null);
+  return null;
 }
 
 export function getBurrowYRange(
@@ -431,17 +657,20 @@ export function getBurrowYRange(
       const relZ = wz - b.sz;
       const proj = relX * b.dirX + relZ * b.dirZ;
 
-      if (proj < -1.5 || proj > BURROW_LENGTH + 2) continue;
+      if (proj < -1.5 || proj > b.length + 2) continue;
 
       const perp = Math.abs(relX * -b.dirZ + relZ * b.dirX);
-      const tNorm = Math.max(0, Math.min(1, proj / BURROW_LENGTH));
+      const tNorm = Math.max(0, Math.min(1, proj / b.length));
       const radius = 2.4 + tNorm * 1.2;
 
       if (perp > radius) continue;
 
       const nx = perp / radius;
       const archH = radius * 0.85 * Math.sqrt(Math.max(0, 1 - nx * nx));
-      const centerY = b.sy + 0.5 - Math.max(0, proj) * BURROW_SLOPE;
+      const centerY = Math.max(
+        bottomStoneY + 3,
+        b.sy + 0.5 - Math.max(0, proj) * BURROW_SLOPE,
+      );
 
       const floorY = Math.max(
         bottomStoneY + 1,
@@ -456,7 +685,6 @@ export function getBurrowYRange(
 
   return minY <= maxY ? { minY, maxY } : null;
 }
-
 export function isNearBurrowEntrance(wx: number, wz: number): boolean {
   const cellX = Math.floor(wx / BURROW_CELL_SIZE);
   const cellZ = Math.floor(wz / BURROW_CELL_SIZE);
@@ -488,13 +716,14 @@ export function getBlockType(x: number, y: number, z: number): number {
 // ==========================================
 // ПОИСК ЦЕНТРОВ ЛЕСОВ ДЛЯ ИГГДРАСИЛЕЙ
 // ==========================================
-const yggCache = new Map<string, { x: number; z: number }[]>();
+const yggCache = new Map<number, { x: number; z: number }[]>();
 
 function getYggdrasilsInCell(
   cellX: number,
   cellZ: number,
 ): { x: number; z: number }[] {
-  const key = `${cellX}_${cellZ}`;
+  if (yggCache.size > 4000) yggCache.clear();
+  const key = pack2DKey(cellX, cellZ);
   if (yggCache.has(key)) return yggCache.get(key)!;
 
   const prng = alea(`${currentWorldSeed}_ygg_${cellX}_${cellZ}`);
@@ -521,18 +750,88 @@ function getYggdrasilsInCell(
   yggCache.set(key, positions);
   return positions;
 }
+const TREE_CELL_SIZE = 16;
+const treeCellCache = new Map<number, [number, number][]>();
 
+function getTreeSpotsInCell(cellX: number, cellZ: number): [number, number][] {
+  if (treeCellCache.size > 4000) treeCellCache.clear();
+  const key = pack2DKey(cellX, cellZ);
+  const cached = treeCellCache.get(key);
+  if (cached) return cached;
+
+  const spots: [number, number][] = [];
+  const x0 = cellX * TREE_CELL_SIZE;
+  const z0 = cellZ * TREE_CELL_SIZE;
+  for (let wx = x0; wx < x0 + TREE_CELL_SIZE; wx++) {
+    if (Math.abs(wx) % 2 === 1) continue;
+    for (let wz = z0; wz < z0 + TREE_CELL_SIZE; wz++) {
+      if (Math.abs(wz) % 2 === 1) continue;
+      if (hasTreeCandidate(wx, wz)) {
+        spots.push([wx, wz]);
+      }
+    }
+  }
+  treeCellCache.set(key, spots);
+  return spots;
+}
+
+function hasTreeCandidate(worldX: number, worldZ: number): boolean {
+  const treeNoise = noise2D(worldX * 5.13 + 123, worldZ * 5.13 + 456);
+  if (treeNoise < 0.88) return false;
+
+  const biome = getBiome(worldX, worldZ);
+  if (biome === "plains" && treeNoise < 0.995) return false;
+  if (isNearSurfaceLavaPool(worldX, worldZ)) return false;
+
+  const cellX = Math.floor(worldX / 100);
+  const cellZ = Math.floor(worldZ / 100);
+  for (let cx = cellX - 1; cx <= cellX + 1; cx++) {
+    for (let cz = cellZ - 1; cz <= cellZ + 1; cz++) {
+      const yggs = getYggdrasilsInCell(cx, cz);
+      for (const ygg of yggs) {
+        const dx = worldX - ygg.x;
+        const dz = worldZ - ygg.z;
+        if (dx * dx + dz * dz < 35 * 35) return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function getTreePositionsInBounds(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): [number, number][] {
+  const minCx = Math.floor(minX / TREE_CELL_SIZE);
+  const maxCx = Math.floor(maxX / TREE_CELL_SIZE);
+  const minCz = Math.floor(minZ / TREE_CELL_SIZE);
+  const maxCz = Math.floor(maxZ / TREE_CELL_SIZE);
+  const out: [number, number][] = [];
+
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const spots = getTreeSpotsInCell(cx, cz);
+      for (let i = 0; i < spots.length; i++) {
+        const s = spots[i];
+        if (s[0] >= minX && s[0] <= maxX && s[1] >= minZ && s[1] <= maxZ) {
+          out.push(s);
+        }
+      }
+    }
+  }
+  return out;
+}
 export function getTreeData(worldX: number, worldZ: number) {
   if (Math.abs(worldX) % 2 === 1 || Math.abs(worldZ) % 2 === 1) return null;
 
-  const biome = getBiome(worldX, worldZ);
   const treeNoise = noise2D(worldX * 5.13 + 123, worldZ * 5.13 + 456);
+  if (treeNoise < 0.88) return null;
 
-  if (biome === "plains") {
-    if (treeNoise < 0.995) return null;
-  } else {
-    if (treeNoise < 0.88) return null;
-  }
+  const biome = getBiome(worldX, worldZ);
+  if (biome === "plains" && treeNoise < 0.995) return null;
+  if (isNearSurfaceLavaPool(worldX, worldZ)) return null;
 
   const cellX = Math.floor(worldX / 100);
   const cellZ = Math.floor(worldZ / 100);
@@ -783,6 +1082,7 @@ export function buildTree(
   ry: number,
   rz: number,
   setBlock: SetBlockFn,
+  precomputedTreeData?: ReturnType<typeof getTreeData>,
 ) {
   if (
     ry - 1 < getWorldConfig().waterLevel ||
@@ -791,7 +1091,7 @@ export function buildTree(
   ) {
     return;
   }
-  const treeData = getTreeData(rx, rz);
+  const treeData = precomputedTreeData ?? getTreeData(rx, rz);
 
   if (!treeData) return;
   const { type, prng } = treeData;
@@ -909,3 +1209,270 @@ export function getNaturalPlantAt(wx: number, wz: number): number {
   if (r < 0.28125) return BLOCK_SHORT_GRASS;
   return BLOCK_AIR;
 }
+// ==========================================
+// ГЕНЕРАТОР ДИКОГО ТРОСТНИКА У ВОДЫ
+// ==========================================
+const CANE_CELL_SIZE = 20;
+const CANE_CLUSTER_SPREAD = 4;
+
+export interface SugarCaneStalk {
+  x: number;
+  z: number;
+  height: number;
+}
+
+const sugarCaneCache = new Map<number, SugarCaneStalk[]>();
+
+function hasShoreWaterNeighbor(wx: number, wz: number, wl: number): boolean {
+  return (
+    getSurfaceHeight(wx + 1, wz) < wl ||
+    getSurfaceHeight(wx - 1, wz) < wl ||
+    getSurfaceHeight(wx, wz + 1) < wl ||
+    getSurfaceHeight(wx, wz - 1) < wl
+  );
+}
+
+function getSugarCaneClusterInCell(
+  cellX: number,
+  cellZ: number,
+): SugarCaneStalk[] {
+  if (sugarCaneCache.size > 4000) sugarCaneCache.clear();
+  const key = pack2DKey(cellX, cellZ);
+  const cached = sugarCaneCache.get(key);
+  if (cached) return cached;
+
+  const prng = alea(`${currentWorldSeed}_cane_${cellX}_${cellZ}`);
+  if (prng() > 0.65) {
+    sugarCaneCache.set(key, []);
+    return [];
+  }
+
+  const wl = getWorldConfig().waterLevel;
+  let anchorX = 0;
+  let anchorZ = 0;
+  let found = false;
+
+  for (let i = 0; i < 24; i++) {
+    const cx = cellX * CANE_CELL_SIZE + Math.floor(prng() * CANE_CELL_SIZE);
+    const cz = cellZ * CANE_CELL_SIZE + Math.floor(prng() * CANE_CELL_SIZE);
+    const sy = getSurfaceHeight(cx, cz);
+    if (
+      sy === wl &&
+      hasShoreWaterNeighbor(cx, cz, wl) &&
+      !isGravelSurface(cx, cz, sy)
+    ) {
+      anchorX = cx;
+      anchorZ = cz;
+      found = true;
+      break;
+    }
+  }
+
+  if (!found) {
+    sugarCaneCache.set(key, []);
+    return [];
+  }
+
+  const targetCount = 3 + Math.floor(prng() * 3); // от 3 до 5 штук
+  const stalks: SugarCaneStalk[] = [
+    { x: anchorX, z: anchorZ, height: 2 + Math.floor(prng() * 3) }, // 2..4 блока
+  ];
+  const used = new Set<number>([pack2DKey(anchorX, anchorZ)]);
+
+  for (let i = 0; i < 40 && stalks.length < targetCount; i++) {
+    const dx =
+      Math.floor(prng() * (CANE_CLUSTER_SPREAD * 2 + 1)) - CANE_CLUSTER_SPREAD;
+    const dz =
+      Math.floor(prng() * (CANE_CLUSTER_SPREAD * 2 + 1)) - CANE_CLUSTER_SPREAD;
+    const sx = anchorX + dx;
+    const sz = anchorZ + dz;
+    const sKey = pack2DKey(sx, sz);
+    if (used.has(sKey)) continue;
+
+    const sy = getSurfaceHeight(sx, sz);
+    if (
+      sy === wl &&
+      hasShoreWaterNeighbor(sx, sz, wl) &&
+      !isGravelSurface(sx, sz, sy)
+    ) {
+      used.add(sKey);
+      stalks.push({ x: sx, z: sz, height: 2 + Math.floor(prng() * 3) });
+    }
+  }
+
+  const result = stalks.length >= 3 ? stalks : [];
+  sugarCaneCache.set(key, result);
+  return result;
+}
+
+export function getSugarCaneStalksInBounds(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): SugarCaneStalk[] {
+  const minCellX = Math.floor((minX - CANE_CLUSTER_SPREAD) / CANE_CELL_SIZE);
+  const maxCellX = Math.floor((maxX + CANE_CLUSTER_SPREAD) / CANE_CELL_SIZE);
+  const minCellZ = Math.floor((minZ - CANE_CLUSTER_SPREAD) / CANE_CELL_SIZE);
+  const maxCellZ = Math.floor((maxZ + CANE_CLUSTER_SPREAD) / CANE_CELL_SIZE);
+
+  const out: SugarCaneStalk[] = [];
+  for (let cx = minCellX; cx <= maxCellX; cx++) {
+    for (let cz = minCellZ; cz <= maxCellZ; cz++) {
+      const cluster = getSugarCaneClusterInCell(cx, cz);
+      for (let i = 0; i < cluster.length; i++) {
+        const s = cluster[i];
+        if (s.x >= minX && s.x <= maxX && s.z >= minZ && s.z <= maxZ) {
+          out.push(s);
+        }
+      }
+    }
+  }
+  return out;
+}
+// ==========================================
+// ГЕНЕРАТОР МАЛЕНЬКИХ ОЗЁР ЛАВЫ (ПОВЕРХНОСТЬ И ПЕЩЕРЫ)
+// ==========================================
+export interface LavaPoolData {
+  cx: number;
+  poolY: number;
+  cz: number;
+  radius: number;
+  depth: number;
+  isCave: boolean;
+}
+
+const LAVA_CELL_SIZE = 64;
+const lavaLakeCache = new Map<number, LavaPoolData[]>();
+
+function getLavaPoolsInCell(cellX: number, cellZ: number): LavaPoolData[] {
+  if (lavaLakeCache.size > 4000) lavaLakeCache.clear();
+  const key = pack2DKey(cellX, cellZ);
+  const cached = lavaLakeCache.get(key);
+  if (cached) return cached;
+
+  const cfg = getWorldConfig();
+  const cellSize = Math.round(LAVA_CELL_SIZE * cfg.landScaleXZ);
+  const prng = alea(`${currentWorldSeed}_lava_pool_${cellX}_${cellZ}`);
+  const pools: LavaPoolData[] = [];
+
+  // 1. Озеро лавы на поверхности (чуть больше и чаще, но всё равно сильно меньше водных)
+  if (prng() < 0.55) {
+    const margin = Math.round(10 * cfg.landScaleXZ);
+    const span = Math.max(8, cellSize - margin * 2);
+    const cx = cellX * cellSize + margin + Math.floor(prng() * span);
+    const cz = cellZ * cellSize + margin + Math.floor(prng() * span);
+    const sy = getSurfaceHeight(cx, cz);
+
+    if (sy >= cfg.waterLevel + 2 && sy <= cfg.maxY - 6) {
+      const r = 3.8 + prng() * 2.4;
+      const checkR = Math.ceil(r) + 1;
+      const syE = getSurfaceHeight(cx + checkR, cz);
+      const syW = getSurfaceHeight(cx - checkR, cz);
+      const syS = getSurfaceHeight(cx, cz + checkR);
+      const syN = getSurfaceHeight(cx, cz - checkR);
+      const minRimY = Math.min(sy, syE, syW, syS, syN);
+      const maxRimY = Math.max(sy, syE, syW, syS, syN);
+
+      if (minRimY >= cfg.waterLevel + 2 && maxRimY - minRimY <= 3) {
+        pools.push({
+          cx,
+          poolY: minRimY - 1,
+          cz,
+          radius: r,
+          depth: prng() < 0.65 ? 2 : 1,
+          isCave: false,
+        });
+      }
+    }
+  }
+
+  // 2. Частые озёра лавы в глубоких пещерах (до 2 кандидатов на ячейку)
+  for (let c = 0; c < 2; c++) {
+    if (prng() >= 0.85) continue;
+    const margin = Math.round(8 * cfg.landScaleXZ);
+    const span = Math.max(8, cellSize - margin * 2);
+    const cx = cellX * cellSize + margin + Math.floor(prng() * span);
+    const cz = cellZ * cellSize + margin + Math.floor(prng() * span);
+    const sy = getSurfaceHeight(cx, cz);
+    const minPoolY = cfg.minY + 2;
+    const maxPoolY = Math.min(sy - 8, cfg.minY + 20);
+
+    if (maxPoolY > minPoolY) {
+      const poolY = minPoolY + Math.floor(prng() * (maxPoolY - minPoolY + 1));
+      const inCave =
+        isCaveAt(cx, poolY + 1, cz, sy) ||
+        isCaveAt(cx + 2, poolY + 1, cz, sy) ||
+        isCaveAt(cx - 2, poolY + 1, cz, sy) ||
+        isCaveAt(cx, poolY + 1, cz + 2, sy) ||
+        isCaveAt(cx, poolY + 1, cz - 2, sy) ||
+        isCaveAt(cx, poolY + 2, cz, sy);
+
+      if (inCave) {
+        pools.push({
+          cx,
+          poolY,
+          cz,
+          radius: 3.6 + prng() * 2.6,
+          depth: 2,
+          isCave: true,
+        });
+      }
+    }
+  }
+
+  lavaLakeCache.set(key, pools);
+  return pools;
+}
+
+export function getLavaPoolsInBounds(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): LavaPoolData[] {
+  const cfg = getWorldConfig();
+  const cellSize = Math.round(LAVA_CELL_SIZE * cfg.landScaleXZ);
+  const pad = 8;
+  const minCellX = Math.floor((minX - pad) / cellSize);
+  const maxCellX = Math.floor((maxX + pad) / cellSize);
+  const minCellZ = Math.floor((minZ - pad) / cellSize);
+  const maxCellZ = Math.floor((maxZ + pad) / cellSize);
+
+  const out: LavaPoolData[] = [];
+  for (let cx = minCellX; cx <= maxCellX; cx++) {
+    for (let cz = minCellZ; cz <= maxCellZ; cz++) {
+      const list = getLavaPoolsInCell(cx, cz);
+      for (const p of list) {
+        const reach = Math.ceil(p.radius * 1.4) + 2;
+        if (
+          p.cx + reach >= minX &&
+          p.cx - reach <= maxX &&
+          p.cz + reach >= minZ &&
+          p.cz - reach <= maxZ
+        ) {
+          out.push(p);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function getLavaShapeNoise(wx: number, wz: number): number {
+  return waterDetailNoise(wx * 0.22 + 910, wz * 0.22 - 910);
+}
+
+export function isNearSurfaceLavaPool(wx: number, wz: number): boolean {
+  const pools = getLavaPoolsInBounds(wx - 6, wx + 6, wz - 6, wz + 6);
+  for (const p of pools) {
+    if (p.isCave) continue;
+    const dx = wx - p.cx;
+    const dz = wz - p.cz;
+    const r = p.radius * 1.4 + 2;
+    if (dx * dx + dz * dz <= r * r) return true;
+  }
+  return false;
+}
+
+export { BLOCK_LAVA };

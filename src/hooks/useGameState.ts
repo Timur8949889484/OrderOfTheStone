@@ -4,12 +4,23 @@ import type { PointerLockControls } from "@react-three/drei";
 import type { World } from "../components/UI/MainMenu/types";
 import { IS_MOBILE } from "../utils/constants";
 import { inventoryStore } from "../store/inventoryStore";
+import { gameEvents } from "../utils/gameEvents";
+
+export interface ActiveChestState {
+  key: string;
+  isDouble: boolean;
+  x: number;
+  y: number;
+  z: number;
+}
 
 export const useGameState = (
   controlsRef: RefObject<React.ComponentRef<typeof PointerLockControls>>,
 ) => {
   const [isPaused, setIsPaused] = useState(true);
   const [isInventoryOpen, setIsInventoryOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatInitialText, setChatInitialText] = useState("");
   const [activeFurnaceKey, _setActiveFurnaceKey] = useState<string | null>(
     null,
   );
@@ -18,6 +29,14 @@ export const useGameState = (
   const setActiveFurnaceKey = (key: string | null) => {
     activeFurnaceKeyRef.current = key;
     _setActiveFurnaceKey(key);
+  };
+  const [activeChest, _setActiveChest] = useState<ActiveChestState | null>(
+    null,
+  );
+  const activeChestRef = useRef<ActiveChestState | null>(null);
+  const setActiveChest = (chest: ActiveChestState | null) => {
+    activeChestRef.current = chest;
+    _setActiveChest(chest);
   };
   const [isPointerLocked, setIsPointerLocked] = useState(false);
   const [showFPS, setShowFPS] = useState(false);
@@ -30,6 +49,7 @@ export const useGameState = (
   const fpsTextRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isInventoryOpenRef = useRef(false);
+  const isChatOpenRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -88,7 +108,9 @@ export const useGameState = (
     setIsInventoryOpen(false);
     enterFullscreen();
     setActiveFurnaceKey(null);
-
+    setActiveChest(null);
+    isChatOpenRef.current = false;
+    setIsChatOpen(false);
     if (IS_MOBILE) {
       setIsPaused(false);
     } else {
@@ -104,7 +126,9 @@ export const useGameState = (
     setIsInventoryOpen(false);
     enterFullscreen();
     setActiveFurnaceKey(null);
-
+    setActiveChest(null);
+    isChatOpenRef.current = false;
+    setIsChatOpen(false);
     if (IS_MOBILE) {
       setIsPaused(false);
     } else {
@@ -116,7 +140,12 @@ export const useGameState = (
     setIsPointerLocked(false);
     startUnlockCooldown();
 
-    if (isInventoryOpenRef.current || activeFurnaceKeyRef.current !== null) {
+    if (
+      isInventoryOpenRef.current ||
+      isChatOpenRef.current ||
+      activeFurnaceKeyRef.current !== null ||
+      activeChestRef.current !== null
+    ) {
       return;
     }
 
@@ -172,6 +201,64 @@ export const useGameState = (
     }
   };
 
+  const openChest = (
+    chestKey: string,
+    isDouble: boolean,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    isInventoryOpenRef.current = false;
+    setIsInventoryOpen(false);
+    setActiveFurnaceKey(null);
+    setActiveChest({ key: chestKey, isDouble, x, y, z });
+    gameEvents.emit("chest-anim", { x, y, z, open: true });
+
+    if (!IS_MOBILE && controlsRef.current) {
+      controlsRef.current.unlock();
+    }
+  };
+
+  const closeChest = () => {
+    inventoryStore.returnAllTempItems();
+    const prev = activeChestRef.current;
+    setActiveChest(null);
+    if (prev) {
+      gameEvents.emit("chest-anim", {
+        x: prev.x,
+        y: prev.y,
+        z: prev.z,
+        open: false,
+      });
+    }
+
+    if (IS_MOBILE) {
+      enterFullscreen();
+    } else {
+      tryLockPointer();
+    }
+  };
+  const openChat = (initialText = "") => {
+    setChatInitialText(initialText);
+    isChatOpenRef.current = true;
+    setIsChatOpen(true);
+
+    if (!IS_MOBILE && controlsRef.current) {
+      controlsRef.current.unlock();
+    }
+  };
+
+  const closeChat = () => {
+    isChatOpenRef.current = false;
+    setIsChatOpen(false);
+    setChatInitialText("");
+
+    if (IS_MOBILE) {
+      enterFullscreen();
+    } else {
+      tryLockPointer();
+    }
+  };
   return {
     isPaused,
     setIsPaused,
@@ -202,5 +289,14 @@ export const useGameState = (
     setActiveFurnaceKey,
     openFurnace,
     closeFurnace,
+    activeChest,
+    setActiveChest,
+    openChest,
+    closeChest,
+    isChatOpen,
+    setIsChatOpen,
+    chatInitialText,
+    openChat,
+    closeChat,
   };
 };

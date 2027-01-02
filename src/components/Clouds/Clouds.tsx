@@ -10,7 +10,7 @@ interface CloudsProps {
 
 const VOXEL_XZ = 18;
 const CLOUD_RANGE = 1840;
-const HALF_RANGE = CLOUD_RANGE / 2; // 920
+const HALF_RANGE = CLOUD_RANGE / 2;
 
 const SPEED = 1.3;
 
@@ -24,7 +24,7 @@ function pureRandom(seed: number): number {
   return x - Math.floor(x);
 }
 
-type Rect2D = [number, number, number, number]; // x0, x1, z0, z1
+type Rect2D = [number, number, number, number];
 
 function build2DShape(rects: Rect2D[]): [number, number][] {
   const used = new Set<string>();
@@ -44,7 +44,6 @@ function build2DShape(rects: Rect2D[]): [number, number][] {
   return cells;
 }
 
-// 6 монолитных форм с разной вертикальной толщиной (20–32)
 const CLOUD_VARIATIONS: { cells: [number, number][]; height: number }[] = [
   {
     height: 28,
@@ -101,9 +100,6 @@ const VARIATION_RADII = CLOUD_VARIATIONS.map(({ cells }) => {
   return Math.sqrt(maxDistSq);
 });
 
-// ============================================================================
-// ГЕНЕРАТОР МОНОЛИТНОГО ВЫСОКОГО ОБЛАКА (БЕЗ ВНУТРЕННИХ ГРАНЕЙ)
-// ============================================================================
 function createMonolithicCloudGeometry(
   cells: [number, number][],
   voxelXZ: number,
@@ -151,13 +147,9 @@ function createMonolithicCloudGeometry(
     const z0 = cz - HX;
     const z1 = cz + HX;
 
-    // ВЕРХ (+Y)
     addQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0]);
-
-    // НИЗ (-Y)
     addQuad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]);
 
-    // СЕВЕР (-Z)
     if (!cellSet.has(`${bx},${bz - 1}`)) {
       addQuad(
         [x1, y0, z0],
@@ -167,8 +159,6 @@ function createMonolithicCloudGeometry(
         [0, 0, -1],
       );
     }
-
-    // ЮГ (+Z)
     if (!cellSet.has(`${bx},${bz + 1}`)) {
       addQuad(
         [x0, y0, z1],
@@ -178,8 +168,6 @@ function createMonolithicCloudGeometry(
         [0, 0, 1],
       );
     }
-
-    // ЗАПАД (-X)
     if (!cellSet.has(`${bx - 1},${bz}`)) {
       addQuad(
         [x0, y0, z0],
@@ -189,8 +177,6 @@ function createMonolithicCloudGeometry(
         [-1, 0, 0],
       );
     }
-
-    // ВОСТОК (+X)
     if (!cellSet.has(`${bx + 1},${bz}`)) {
       addQuad(
         [x1, y0, z1],
@@ -219,72 +205,13 @@ export function Clouds({ isPaused }: CloudsProps) {
     );
   }, []);
 
-  // Проход 1: буфер глубины (непрозрачный проход + polygonOffset, чтобы не мигало на мобильных GPU)
-  const depthMaterial = useMemo(() => {
-    const mat = new THREE.MeshBasicMaterial({
-      colorWrite: false,
-      depthWrite: true,
-      transparent: false,
-      polygonOffset: true,
-      polygonOffsetFactor: 2,
-      polygonOffsetUnits: 2,
-      fog: false,
-    });
-
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uCloudOffset = cloudAnimUniforms.timeOffset;
-      shader.uniforms.uCamXZ = cloudAnimUniforms.camXZ;
-
-      shader.vertexShader = `
-        uniform float uCloudOffset;
-        uniform vec2 uCamXZ;
-        varying vec3 vWorldPos;
-        ${shader.vertexShader}
-      `.replace(
-        `#include <project_vertex>`,
-        `
-        vec3 cloudPos = transformed;
-        #ifdef USE_INSTANCING
-          vec4 worldVert = modelMatrix * instanceMatrix * vec4(cloudPos, 1.0);
-          vec2 baseXZ = vec2(instanceMatrix[3].x + uCloudOffset, instanceMatrix[3].z);
-          vec2 wrapped = mod(baseXZ - uCamXZ + 920.0, 1840.0) - 920.0;
-          worldVert.xz += (uCamXZ + wrapped) - vec2(instanceMatrix[3].x, instanceMatrix[3].z);
-        #else
-          vec4 worldVert = modelMatrix * vec4(cloudPos, 1.0);
-        #endif
-        vWorldPos = worldVert.xyz;
-        vec4 mvPosition = viewMatrix * worldVert;
-        gl_Position = projectionMatrix * mvPosition;
-        `,
-      );
-
-      shader.fragmentShader = `
-        varying vec3 vWorldPos;
-        ${shader.fragmentShader}
-      `.replace(
-        `#include <dithering_fragment>`,
-        `
-        #include <dithering_fragment>
-        float dist = length(vWorldPos.xz - cameraPosition.xz);
-        if (dist > 875.0) discard;
-        `,
-      );
-    };
-
-    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_depth_v3";
-
-    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_depth_v2";
-    return mat;
-  }, []);
-
-  // Проход 2: чистое полупрозрачное окрашивание с мягким градиентом по высоте
   const cloudMaterial = useMemo(() => {
     const mat = new THREE.MeshBasicMaterial({
       color: "#ffffff",
       transparent: true,
       opacity: 0.85,
-      depthWrite: false,
-      depthFunc: THREE.LessEqualDepth,
+      depthWrite: true,
+      side: THREE.FrontSide,
       fog: false,
     });
 
@@ -299,9 +226,11 @@ export function Clouds({ isPaused }: CloudsProps) {
       shader.vertexShader = `
         uniform float uCloudOffset;
         uniform vec2 uCamXZ;
-        varying vec3 vWorldPos;
-        varying vec3 vLocalNormal;
-        varying float vLocalY;
+        uniform vec3 customFogColor;
+        uniform vec3 customSkyTopColor;
+        uniform vec3 customSkyLightColor;
+        uniform float customHorizonHeight;
+        varying vec4 vCloudColor;
         ${shader.vertexShader}
       `.replace(
         `#include <project_vertex>`,
@@ -315,59 +244,46 @@ export function Clouds({ isPaused }: CloudsProps) {
         #else
           vec4 worldVert = modelMatrix * vec4(cloudPos, 1.0);
         #endif
-        vWorldPos = worldVert.xyz;
         vec4 mvPosition = viewMatrix * worldVert;
         gl_Position = projectionMatrix * mvPosition;
 
-        vLocalNormal = normal;
-        vLocalY = position.y;
-        `,
-      );
+        vec3 viewDir = normalize(worldVert.xyz - cameraPosition);
+        float skyT = smoothstep(-0.05, customHorizonHeight, viewDir.y);
+        vec3 exactSkyColor = mix(customFogColor, customSkyTopColor, skyT);
 
-      shader.fragmentShader = `
-        uniform vec3 customFogColor;
-        uniform vec3 customSkyTopColor;
-        uniform vec3 customSkyLightColor;
-        uniform float customHorizonHeight;
-
-        varying vec3 vWorldPos;
-        varying vec3 vLocalNormal;
-        varying float vLocalY;
-        ${shader.fragmentShader}
-      `.replace(
-        `#include <dithering_fragment>`,
-        `
-        #include <dithering_fragment>
-        
-        vec3 viewDir = normalize(vWorldPos - cameraPosition);
-        float h = viewDir.y;
-        float t = smoothstep(-0.05, customHorizonHeight, h);
-        vec3 exactSkyColor = mix(customFogColor, customSkyTopColor, t);
-
-        float heightFactor = clamp((vLocalY + 15.0) / 30.0, 0.0, 1.0);
+        float heightFactor = clamp((position.y + 15.0) / 30.0, 0.0, 1.0);
         vec3 topColor = vec3(1.0, 0.99, 1.0);
         vec3 sideColor = mix(vec3(0.76, 0.78, 0.92), vec3(0.99, 0.98, 1.0), heightFactor);
         vec3 bottomColor = mix(vec3(0.58, 0.61, 0.79), customFogColor * 0.85, 0.28);
 
         vec3 cloudColor = sideColor;
-        if (vLocalNormal.y > 0.5) {
+        if (normal.y > 0.5) {
           cloudColor = topColor;
-        } else if (vLocalNormal.y < -0.5) {
+        } else if (normal.y < -0.5) {
           cloudColor = bottomColor;
         }
-
         cloudColor *= customSkyLightColor;
 
-        float dist = length(vWorldPos.xz - cameraPosition.xz);
+        float dist = length(worldVert.xz - cameraPosition.xz);
         float fade = smoothstep(560.0, 880.0, dist);
-        
-        gl_FragColor.rgb = mix(cloudColor, exactSkyColor, fade * 0.55);
-        gl_FragColor.a = 0.85 * (1.0 - fade);
+        vCloudColor = vec4(mix(cloudColor, exactSkyColor, fade * 0.55), 0.85 * (1.0 - fade));
+        `,
+      );
+
+      shader.fragmentShader = `
+        varying vec4 vCloudColor;
+        ${shader.fragmentShader}
+      `.replace(
+        `#include <dithering_fragment>`,
+        `
+        #include <dithering_fragment>
+        gl_FragColor = vCloudColor;
         `,
       );
     };
 
-    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_v2";
+    mat.customProgramCacheKey = () => "volumetric_monolith_clouds_v4";
+
     return mat;
   }, []);
 
@@ -381,7 +297,7 @@ export function Clouds({ isPaused }: CloudsProps) {
     const placed: { x: number; z: number; radius: number }[] = [];
     const MIN_GAP = 10;
 
-    for (let attempt = 0; attempt < 2500 && placed.length < 135; attempt++) {
+    for (let attempt = 0; attempt < 2500 && placed.length < 80; attempt++) {
       const x = (pureRandom(attempt * 17.31 + 3.1) - 0.5) * CLOUD_RANGE;
       const z = (pureRandom(attempt * 41.73 + 9.7) - 0.5) * CLOUD_RANGE;
       const varIdx = Math.floor(
@@ -418,9 +334,7 @@ export function Clouds({ isPaused }: CloudsProps) {
     return groups;
   }, []);
 
-  const depthRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
   const meshRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
-
   const matricesInitializedRef = useRef(false);
 
   useFrame((state, delta) => {
@@ -437,9 +351,8 @@ export function Clouds({ isPaused }: CloudsProps) {
       let allReady = true;
 
       cloudsByShape.forEach((clouds, shapeIdx) => {
-        const depthMesh = depthRefs.current[shapeIdx];
         const colorMesh = meshRefs.current[shapeIdx];
-        if (!depthMesh || !colorMesh) {
+        if (!colorMesh) {
           allReady = false;
           return;
         }
@@ -448,11 +361,9 @@ export function Clouds({ isPaused }: CloudsProps) {
           const finalY =
             cfg.cloudMinHeight + cloud.heightFactor * cfg.cloudHeightSpan;
           dummyMatrix.setPosition(cloud.initialX, finalY, cloud.initialZ);
-          depthMesh.setMatrixAt(i, dummyMatrix);
           colorMesh.setMatrixAt(i, dummyMatrix);
         });
 
-        depthMesh.instanceMatrix.needsUpdate = true;
         colorMesh.instanceMatrix.needsUpdate = true;
       });
 
@@ -464,17 +375,6 @@ export function Clouds({ isPaused }: CloudsProps) {
 
   return (
     <group>
-      {cloudsByShape.map((clouds, shapeIdx) => (
-        <instancedMesh
-          key={`d-${shapeIdx}`}
-          ref={(el) => {
-            depthRefs.current[shapeIdx] = el;
-          }}
-          args={[geometries[shapeIdx], depthMaterial, clouds.length]}
-          renderOrder={1}
-          frustumCulled={false}
-        />
-      ))}
       {cloudsByShape.map((clouds, shapeIdx) => (
         <instancedMesh
           key={`c-${shapeIdx}`}

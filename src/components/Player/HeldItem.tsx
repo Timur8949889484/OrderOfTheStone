@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
-import { createPortal, useFrame } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { inventoryStore } from "../../store/inventoryStore";
 import {
@@ -18,18 +18,43 @@ import {
   ITEM_GOLD_INGOT,
   ITEM_IRON_INGOT,
   ITEM_WATER_BUCKET,
+  ITEM_LAVA_BUCKET,
   isPlaceableItem,
   isTorchBlock,
   isArmorItem,
   ITEM_BREAD,
+  ITEM_CARROT,
+  ITEM_GOLD_NUGGET,
+  ITEM_GOLD_CARROT,
+  ITEM_APPLE,
+  ITEM_PORK,
+  ITEM_COOKED_PORK,
+  ITEM_LEATHER,
+  ITEM_BEEF,
+  ITEM_COOKED_BEEF,
+  ITEM_FEATHER,
+  ITEM_RAW_CHICKEN,
+  ITEM_COOKED_CHICKEN,
+  ITEM_FLINT,
+  ITEM_EGG,
+  ITEM_SUGAR,
+  ITEM_MILK_BUCKET,
+  isCakeBlock,
+  isBedBlock,
+  isLeverBlock,
   ITEM_WHEAT,
   ITEM_WHEAT_SEEDS,
   isPlantBlock,
   BLOCK_GLASS_PANE,
+  BLOCK_IRON_BARS,
   ITEM_BOW,
+  isDoorBlock,
+  isLadderBlock,
+  ITEM_FLINT_AND_STEEL,
 } from "../../utils/constants";
 import { mobileControls } from "../../utils/mobileControls";
 import { bowState } from "../../utils/bowState";
+import { gameEvents } from "../../utils/gameEvents";
 
 interface HeldItemProps {
   visible?: boolean;
@@ -39,10 +64,12 @@ interface HeldItemProps {
 }
 
 const SWING_SPEED = 4.6;
+const HUD_SCALE = 0.22;
 const TORCH_DAY_COLOR = new THREE.Color("#ffffff");
 const HELD_UPRIGHT_ITEMS = new Set([
   ITEM_BUCKET,
   ITEM_WATER_BUCKET,
+  ITEM_LAVA_BUCKET,
   ITEM_COAL,
   ITEM_IRON_INGOT,
   ITEM_GOLD_INGOT,
@@ -50,6 +77,23 @@ const HELD_UPRIGHT_ITEMS = new Set([
   ITEM_WHEAT_SEEDS,
   ITEM_WHEAT,
   ITEM_BREAD,
+  ITEM_CARROT,
+  ITEM_GOLD_NUGGET,
+  ITEM_GOLD_CARROT,
+  ITEM_APPLE,
+  ITEM_PORK,
+  ITEM_COOKED_PORK,
+  ITEM_LEATHER,
+  ITEM_BEEF,
+  ITEM_COOKED_BEEF,
+  ITEM_FEATHER,
+  ITEM_RAW_CHICKEN,
+  ITEM_COOKED_CHICKEN,
+  ITEM_FLINT,
+  ITEM_EGG,
+  ITEM_SUGAR,
+  ITEM_MILK_BUCKET,
+  ITEM_FLINT_AND_STEEL,
 ]);
 export function HeldItem({
   visible = true,
@@ -63,14 +107,12 @@ export function HeldItem({
   const [bowPullStage, setBowPullStage] = useState<0 | 1 | 2 | 3>(0);
   const [geoVersion, setGeoVersion] = useState(0);
 
-  const hudScene = useMemo(() => new THREE.Scene(), []);
-  const hudCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const cameraAttachRef = useRef<THREE.Group>(null);
   const posGroupRef = useRef<THREE.Group>(null);
   const swingGroupRef = useRef<THREE.Group>(null);
   const ambientLightRef = useRef<THREE.AmbientLight>(null);
   const dirLightRef = useRef<THREE.DirectionalLight>(null);
 
-  // Состояния анимаций (в рефах, чтобы не вызывать лишних ререндеров)
   const prevSlotRef = useRef(inventoryStore.activeSlotIndex);
   const prevBlockRef = useRef(blockType);
   const equipOffsetRef = useRef(0);
@@ -86,7 +128,6 @@ export function HeldItem({
   const bobStrengthRef = useRef(0);
 
   useEffect(() => {
-    hudCameraRef.current = new THREE.PerspectiveCamera(55, 1, 0.05, 10);
     lastSwingSignalRef.current = swingSignalRef?.current ?? 0;
     lastPlayerPosRef.current = { ...playerPosRef.current };
   }, [playerPosRef, swingSignalRef]);
@@ -115,7 +156,6 @@ export function HeldItem({
     };
   }, []);
 
-  // Отслеживание ЛКМ/ПКМ на ПК для взмаха рукой
   useEffect(() => {
     if (IS_MOBILE) return;
 
@@ -153,6 +193,18 @@ export function HeldItem({
     };
   }, [isPaused]);
 
+  useEffect(() => {
+    const unsub = gameEvents.on("player-swing", () => {
+      if (isPaused || prevBlockRef.current === ITEM_BOW) return;
+      if (isSwingingRef.current && swingProgressRef.current < 0.15) return;
+      isSwingingRef.current = true;
+      swingProgressRef.current = 0;
+    });
+    return () => {
+      unsub();
+    };
+  }, [isPaused]);
+
   const geometry = useMemo(() => {
     void geoVersion;
     if (!blockType) return null;
@@ -172,13 +224,12 @@ export function HeldItem({
     return getHeldItemMaterials(blockType);
   }, [blockType, bowPullStage]);
 
-  // Базовая поза в зависимости от типа предмета (+ отступ от кнопок на телефоне)
   const pose = useMemo(() => {
     const shiftX = IS_MOBILE ? -0.05 : 0;
     const shiftY = IS_MOBILE ? 0.05 : 0;
     const sizeMult = IS_MOBILE ? 0.86 : 1;
 
-    if (isTorchBlock(blockType)) {
+    if (isTorchBlock(blockType) || isLeverBlock(blockType)) {
       return {
         position: [0.46 + shiftX, -0.32 + shiftY, -0.82] as [
           number,
@@ -194,7 +245,11 @@ export function HeldItem({
       HELD_UPRIGHT_ITEMS.has(blockType) ||
       isArmorItem(blockType) ||
       isPlantBlock(blockType) ||
-      blockType === BLOCK_GLASS_PANE
+      blockType === BLOCK_GLASS_PANE ||
+      blockType === BLOCK_IRON_BARS ||
+      isCakeBlock(blockType) ||
+      isBedBlock(blockType) ||
+      isLadderBlock(blockType)
     ) {
       return {
         position: [0.44 + shiftX, -0.28 + shiftY, -0.85] as [
@@ -204,6 +259,18 @@ export function HeldItem({
         ],
         rotation: [0.04, -0.25, 0] as [number, number, number],
         scale: 0.65 * sizeMult,
+      };
+    }
+
+    if (isDoorBlock(blockType)) {
+      return {
+        position: [0.47 + shiftX, -0.3 + shiftY, -0.85] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0.16, -0.62, 0.05] as [number, number, number],
+        scale: 1.0 * sizeMult,
       };
     }
 
@@ -221,30 +288,34 @@ export function HeldItem({
 
     if (blockType === ITEM_BOW) {
       return {
-        position: [0.48 + shiftX, -0.26 + shiftY, -0.78] as [
-          number,
-          number,
-          number,
-        ],
+        position: [
+          (IS_MOBILE ? 0.5 : 0.48) + shiftX,
+          (IS_MOBILE ? -0.22 : -0.19) + shiftY,
+          IS_MOBILE ? -0.84 : -0.84,
+        ] as [number, number, number],
         rotation: [-0.08, -1.22, 0.9] as [number, number, number],
-        scale: 1.0 * sizeMult,
+        scale: (IS_MOBILE ? 1.06 : 1.18) * sizeMult,
       };
     }
 
-    // Инструменты, палка, уголь (3D-экструзия)
     return {
-      position: [0.46 + shiftX, -0.26 + shiftY, -0.78] as [
-        number,
-        number,
-        number,
-      ],
-      rotation: [-0.15, -1.15, 1.15] as [number, number, number],
-      scale: 0.95 * sizeMult,
+      position: [
+        (IS_MOBILE ? 0.5 : 0.52) + shiftX,
+        (IS_MOBILE ? -0.24 : -0.2) + shiftY,
+        -0.84,
+      ] as [number, number, number],
+      rotation: [-0.15, -1.15, 1.08] as [number, number, number],
+      scale: (IS_MOBILE ? 1.12 : 1.28) * sizeMult,
     };
   }, [blockType]);
 
-  useFrame(({ gl, scene, camera, size }, delta) => {
+  useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
+
+    if (cameraAttachRef.current) {
+      cameraAttachRef.current.position.copy(camera.position);
+      cameraAttachRef.current.quaternion.copy(camera.quaternion);
+    }
 
     if (blockType === ITEM_BOW && !isPaused && visible) {
       const nextStage = bowState.isPulling ? bowState.pullStage : 0;
@@ -255,7 +326,6 @@ export function HeldItem({
       setBowPullStage(0);
     }
 
-    // 1. Внешний триггер взмаха (например, при установке/разрушении на мобилке)
     if (
       swingSignalRef &&
       swingSignalRef.current !== lastSwingSignalRef.current
@@ -265,9 +335,7 @@ export function HeldItem({
       swingProgressRef.current = 0;
     }
 
-    // 2. Анимации обновляем только когда игра активна
     if (!isPaused && visible && blockType !== 0) {
-      // Анимация смены слота (выезд снизу)
       if (Math.abs(equipOffsetRef.current) > 0.001) {
         equipOffsetRef.current = THREE.MathUtils.lerp(
           equipOffsetRef.current,
@@ -278,7 +346,6 @@ export function HeldItem({
         equipOffsetRef.current = 0;
       }
 
-      // Покачивание при ходьбе
       const currPos = playerPosRef.current;
       const lastPos = lastPlayerPosRef.current;
       let dx = 0;
@@ -313,7 +380,6 @@ export function HeldItem({
         bobPhaseRef.current += dt * 11;
       }
 
-      // Взмах при копании/клике
       const wantsContinuousSwing = IS_MOBILE
         ? mobileControls.isMining && blockType !== ITEM_BOW
         : isLmbHeldRef.current && Boolean(document.pointerLockElement);
@@ -335,7 +401,6 @@ export function HeldItem({
         }
       }
 
-      // Применяем трансформации к группам
       const bobX =
         Math.cos(bobPhaseRef.current * 0.5) * 0.024 * bobStrengthRef.current;
       const bobY =
@@ -356,14 +421,16 @@ export function HeldItem({
 
       if (posGroupRef.current) {
         posGroupRef.current.position.set(
-          pose.position[0] + bobX - 0.18 * s - 0.11 * pull + shake,
-          pose.position[1] +
+          (pose.position[0] + bobX - 0.18 * s - 0.11 * pull + shake) *
+            HUD_SCALE,
+          (pose.position[1] +
             bobY -
             0.12 * s +
             equipOffsetRef.current +
             0.07 * pull +
-            shake * 0.8,
-          pose.position[2] - 0.15 * s + 0.06 * pull,
+            shake * 0.8) *
+            HUD_SCALE,
+          (pose.position[2] - 0.15 * s - 0.02 * pull) * HUD_SCALE,
         );
       }
 
@@ -375,7 +442,6 @@ export function HeldItem({
         );
       }
 
-      // Синхронизация яркости руки со временем суток
       const skyColor = customFogUniforms.skyLightColor.value;
       const isTorch = isTorchBlock(blockType);
       if (ambientLightRef.current) {
@@ -391,26 +457,9 @@ export function HeldItem({
         }
       }
     }
+  });
 
-    // 3. Основной проход + HUD-проход поверх мира
-    gl.autoClear = true;
-    gl.render(scene, camera);
-
-    const hudCam = hudCameraRef.current;
-    if (hudCam && visible && blockType !== 0 && geometry && materials) {
-      const aspect = size.width / Math.max(1, size.height);
-      if (Math.abs(hudCam.aspect - aspect) > 0.001) {
-        hudCam.aspect = aspect;
-        hudCam.updateProjectionMatrix();
-      }
-      gl.autoClear = false;
-      gl.clearDepth();
-      gl.render(hudScene, hudCam);
-      gl.autoClear = true;
-    }
-  }, 1);
-
-  return createPortal(
+  return (
     <>
       <ambientLight ref={ambientLightRef} intensity={1.35} />
       <directionalLight
@@ -419,20 +468,28 @@ export function HeldItem({
         intensity={1.15}
       />
 
-      {visible && blockType !== 0 && geometry && materials && (
-        <group ref={posGroupRef} position={pose.position}>
-          <group ref={swingGroupRef} rotation-order="YXZ">
-            <group
-              rotation={pose.rotation}
-              rotation-order="YXZ"
-              scale={pose.scale}
-            >
-              <mesh geometry={geometry} material={materials} />
+      <group ref={cameraAttachRef}>
+        {visible && blockType !== 0 && geometry && materials && (
+          <group
+            ref={posGroupRef}
+            position={[
+              pose.position[0] * HUD_SCALE,
+              pose.position[1] * HUD_SCALE,
+              pose.position[2] * HUD_SCALE,
+            ]}
+          >
+            <group ref={swingGroupRef} rotation-order="YXZ">
+              <group
+                rotation={pose.rotation}
+                rotation-order="YXZ"
+                scale={pose.scale * HUD_SCALE}
+              >
+                <mesh geometry={geometry} material={materials} />
+              </group>
             </group>
           </group>
-        </group>
-      )}
-    </>,
-    hudScene,
+        )}
+      </group>
+    </>
   );
 }

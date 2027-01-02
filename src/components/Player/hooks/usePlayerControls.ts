@@ -8,6 +8,7 @@ interface UsePlayerControlsProps {
   > | null>;
   setShowFPS: React.Dispatch<React.SetStateAction<boolean>>;
   onOpenInventory?: () => void;
+  onOpenChat?: (initialText?: string) => void;
   onDropActive?: (dropAll: boolean) => void;
 }
 
@@ -16,6 +17,7 @@ export function usePlayerControls({
   controlsRef,
   setShowFPS,
   onOpenInventory,
+  onOpenChat,
   onDropActive,
 }: UsePlayerControlsProps) {
   const keysPressed = useRef<{ [key: string]: boolean }>({});
@@ -50,13 +52,22 @@ export function usePlayerControls({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space") e.preventDefault();
-      if (e.code === "NumpadDivide" || e.key === "/")
-        setShowFPS((prev) => !prev);
+      if (e.code === "NumpadDivide") setShowFPS((prev) => !prev);
       if (e.code === "KeyP" && !isPaused) {
         if (controlsRef.current) controlsRef.current.unlock();
       }
       if (e.code === "KeyE" && !isPaused && !e.repeat) {
         onOpenInventory?.();
+      }
+      if (e.code === "KeyT" && !isPaused && !e.repeat) {
+        e.preventDefault();
+        onOpenChat?.("");
+        return;
+      }
+      if ((e.code === "Slash" || e.key === "/") && !isPaused && !e.repeat) {
+        e.preventDefault();
+        onOpenChat?.("/");
+        return;
       }
       if (e.code === "KeyQ" && !isPaused && !e.repeat) {
         const dropAll = e.ctrlKey || e.metaKey;
@@ -122,7 +133,14 @@ export function usePlayerControls({
       window.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [setShowFPS, isPaused, controlsRef, onOpenInventory, onDropActive]);
+  }, [
+    setShowFPS,
+    isPaused,
+    controlsRef,
+    onOpenInventory,
+    onOpenChat,
+    onDropActive,
+  ]);
 
   return {
     keysPressed,
